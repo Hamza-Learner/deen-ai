@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "deen.ai",
+    "slug": "deen-ai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#0A0A0C"
+    },
+    "updates": {
+      "fallbackToCacheTimeout": 0
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "permissions": [
+        "INTERNET",
+        "WRITE_EXTERNAL_STORAGE",
+        "READ_EXTERNAL_STORAGE",
+        "DOWNLOAD_WITHOUT_NOTIFICATION"
+      ],
+      "package": "com.deenai.app"
+    },
+    "web": {},
+    "plugins": [
+      "expo-font",
+      "expo-file-system"
+    ]
+  }
+}
