@@ -19,8 +19,6 @@ export const CONFIG = {
   dbDownload: {
     baseUrl: 'https://github.com/Hamza-Learner/deen-ai/releases/download/v1.0/',
     files: [
-      { name: 'embeddings_300dims_part_0.jsonl', url: 'embeddings_300dims_part_0.jsonl' },
-      { name: 'embeddings_300dims_part_1.jsonl', url: 'embeddings_300dims_part_1.jsonl' },
       { name: 'embeddings_300dims_part_2.jsonl', url: 'embeddings_300dims_part_2.jsonl' },
       { name: 'embeddings_300dims_part_3.jsonl', url: 'embeddings_300dims_part_3.jsonl' },
       { name: 'embeddings_300dims_part_4.jsonl', url: 'embeddings_300dims_part_4.jsonl' },
@@ -42,6 +40,7 @@ export const CONFIG = {
       { name: 'embeddings_300dims_part_20.jsonl', url: 'embeddings_300dims_part_20.jsonl' },
       { name: 'embeddings_300dims_part_21.jsonl', url: 'embeddings_300dims_part_21.jsonl' },
       { name: 'full_corpus.jsonl', url: 'full_corpus.jsonl' },
+      { name: 'embeddings_300dims.jsonl', url: 'embeddings_300dims.jsonl' },
     ],
     localDir: 'DeenAI_DB',
   },
