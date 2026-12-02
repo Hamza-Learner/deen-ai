@@ -1,1 +1,5 @@
 node_modules
+
+# Large database files — excluded from GitHub (exceeds 100MB limit)
+# These are downloaded from GitHub Releases at app launch
+database/
