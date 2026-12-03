@@ -22,6 +22,7 @@ import {
   TouchableOpacity,
   Platform,
   AccessibilityInfo,
+  SafeAreaView,
 } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -216,9 +217,9 @@ export default function SplashScreen(): React.JSX.Element {
   );
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
       {content}
-    </View>
+    </SafeAreaView>
   );
 }
 

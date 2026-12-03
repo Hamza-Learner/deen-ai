@@ -22,6 +22,7 @@ import {
   Platform,
   StatusBar,
   Vibration,
+  SafeAreaView,
 } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -863,7 +864,7 @@ export default function DownloadingScreen(): React.JSX.Element {
     renderError();
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.container}>
       <StatusBar
         barStyle={theme === 'dark' ? 'light-content' : 'dark-content'}
         backgroundColor={colors.background}
@@ -876,6 +877,6 @@ export default function DownloadingScreen(): React.JSX.Element {
       >
         {content}
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }

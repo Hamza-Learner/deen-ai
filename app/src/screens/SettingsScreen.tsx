@@ -1,7 +1,7 @@
 /**
  * Deen.ai - Settings Screen
  * Phase 2: Screen 04 - Settings
- * 
+ *
  * Material 3 Expressive design with spring physics.
  * Sections: Appearance (Theme), Language, Database Management, About Deen.ai
  * Real integration with ThemeProvider and databaseDownloadService
@@ -23,6 +23,7 @@ import {
   Vibration,
   Alert,
   TouchableOpacity,
+  SafeAreaView,
 } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -30,6 +31,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { useNavigation } from '@react-navigation/native';
+import type { StackNavigationProp } from '@react-navigation/stack';
 
 import { useTheme } from '../theme/ThemeProvider';
 import { TYPOGRAPHY } from '../theme/typography';
@@ -42,17 +44,17 @@ import CONFIG from '../config';
 type RootStackParamList = {
   Splash: undefined;
   Downloading: undefined;
-  DirectChat: undefined;
+  Chat: undefined;
   Settings: undefined;
 };
 
-const THEME_MODES: ThemeMode[] = ['system', 'light', 'dark'];
-
 type ThemeMode = 'light' | 'dark' | 'system';
+
+const THEME_MODES: ThemeMode[] = ['system', 'light', 'dark'];
 
 export default function SettingsScreen(): React.JSX.Element {
   const { theme, mode, setMode, colors, isDark } = useTheme();
-  const navigation = useNavigation();
+  const navigation = useNavigation() as StackNavigationProp<RootStackParamList>;
 
   const [dbStatus, setDbStatus] = useState<{
     isReady: boolean;
@@ -61,6 +63,7 @@ export default function SettingsScreen(): React.JSX.Element {
   }>({ isReady: false, downloadedFiles: 0, totalFiles: 0 });
 
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [themeAnimValue, setThemeAnimValue] = useState(0);
   const isMounted = useRef(true);
 
   const themeAnim = useSharedValue(0);
@@ -107,7 +110,9 @@ export default function SettingsScreen(): React.JSX.Element {
 
   const handleThemeChange = useCallback(async (newMode: ThemeMode) => {
     if (mode === newMode) return;
-    Vibration.vibrate(100);
+    if (Platform.OS === 'android') {
+      Vibration.vibrate(100);
+    }
     themeAnim.value = withSpring(1, { damping: 18, stiffness: 180, mass: 1 });
     setTimeout(() => {
       themeAnim.value = withSpring(0, { damping: 18, stiffness: 180, mass: 1 });
@@ -120,13 +125,17 @@ export default function SettingsScreen(): React.JSX.Element {
   // ============================================================================
 
   const handleDeleteDatabase = useCallback(() => {
-    Vibration.vibrate(100);
+    if (Platform.OS === 'android') {
+      Vibration.vibrate(100);
+    }
     setShowDeleteDialog(true);
   }, []);
 
   const confirmDeleteDatabase = useCallback(async () => {
     setShowDeleteDialog(false);
-    Vibration.vibrate(100);
+    if (Platform.OS === 'android') {
+      Vibration.vibrate(100);
+    }
 
     try {
       await databaseDownloadService.deleteDatabase();
@@ -147,12 +156,16 @@ export default function SettingsScreen(): React.JSX.Element {
   }, []);
 
   const handleReDownload = useCallback(() => {
-    Vibration.vibrate(100);
-    (navigation as any).replace('Downloading');
+    if (Platform.OS === 'android') {
+      Vibration.vibrate(100);
+    }
+    navigation.replace('Downloading');
   }, [navigation]);
 
   const handleVerifyDatabase = useCallback(async () => {
-    Vibration.vibrate(100);
+    if (Platform.OS === 'android') {
+      Vibration.vibrate(100);
+    }
     await checkDatabaseStatus();
   }, [checkDatabaseStatus]);
 
@@ -160,8 +173,85 @@ export default function SettingsScreen(): React.JSX.Element {
   // RENDER
   // ============================================================================
 
+  const renderDialog = () => {
+    if (!showDeleteDialog) return null;
+    return (
+      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
+        <View style={{
+          backgroundColor: colors.surface,
+          borderRadius: 16,
+          padding: 24,
+          width: '85%',
+          maxWidth: 340,
+          alignItems: 'center',
+        }}>
+          <Text style={{ fontSize: 32, marginBottom: 16 }}>⚠</Text>
+          <Text style={{
+            fontFamily: TYPOGRAPHY.bodyLarge.fontFamily as any,
+            fontSize: 18,
+            fontWeight: TYPOGRAPHY.bodyLarge.fontWeight as any,
+            lineHeight: 1.6 * 18,
+            color: colors.mainText,
+            textAlign: 'center',
+            marginBottom: 12,
+          }}>
+            Delete Database?
+          </Text>
+          <Text style={{
+            fontFamily: TYPOGRAPHY.bodyMedium.fontFamily as any,
+            fontSize: 14,
+            fontWeight: TYPOGRAPHY.bodyMedium.fontWeight as any,
+            lineHeight: 1.6 * 14,
+            color: colors.secondaryText,
+            textAlign: 'center',
+            marginBottom: 24,
+          }}>
+            This will remove the Islamic knowledge corpus from your device.
+          </Text>
+          <View style={{ flexDirection: 'row', gap: 12, width: '100%' }}>
+            <TouchableOpacity
+              style={{
+                flex: 1,
+                height: 48,
+                borderRadius: 12,
+                justifyContent: 'center',
+                alignItems: 'center',
+                backgroundColor: colors.border,
+              }}
+              onPress={() => {
+                setShowDeleteDialog(false);
+                if (Platform.OS === 'android') {
+                  Vibration.vibrate(100);
+                }
+              }}
+            >
+              <Text style={{ fontSize: 15, fontWeight: '600', color: colors.mainText }}>
+                Cancel
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={{
+                flex: 1,
+                height: 48,
+                borderRadius: 12,
+                justifyContent: 'center',
+                alignItems: 'center',
+                backgroundColor: colors.error,
+              }}
+              onPress={confirmDeleteDatabase}
+            >
+              <Text style={{ fontSize: 15, fontWeight: '600', color: colors.onErrorContainer }}>
+                Delete
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    );
+  };
+
   return (
-    <View style={{ flex: 1, backgroundColor: colors.background }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
       <StatusBar
         barStyle={isDark ? 'light-content' : 'dark-content'}
         backgroundColor={colors.background}
@@ -176,7 +266,7 @@ export default function SettingsScreen(): React.JSX.Element {
         <View style={{ marginTop: 20, marginBottom: 24 }}>
           <Animated.View style={useAnimatedStyle(() => ({
             opacity: 1,
-            transform: [{ scale: themeAnim.value === 0 ? 1 : 1.02 }],
+            transform: [{ scale: themeAnimValue === 0 ? 1 : 1.02 }],
           }))}>
             <Text style={{
               fontFamily: TYPOGRAPHY.wordmark.fontFamily as any,
@@ -284,78 +374,7 @@ export default function SettingsScreen(): React.JSX.Element {
         <View style={{ height: 24 }} />
       </ScrollView>
 
-      {/* Delete Confirmation Dialog */}
-      {showDeleteDialog && (
-        <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
-          <View style={{
-            backgroundColor: colors.surface,
-            borderRadius: 16,
-            padding: 24,
-            width: '85%',
-            maxWidth: 340,
-            alignItems: 'center',
-          }}>
-            <Text style={{ fontSize: 32, marginBottom: 16 }}>⚠</Text>
-            <Text style={{
-              fontFamily: TYPOGRAPHY.bodyLarge.fontFamily as any,
-              fontSize: 18,
-              fontWeight: TYPOGRAPHY.bodyLarge.fontWeight as any,
-              lineHeight: 1.6 * 18,
-              color: colors.mainText,
-              textAlign: 'center',
-              marginBottom: 12,
-            }}>
-              Delete Database?
-            </Text>
-            <Text style={{
-              fontFamily: TYPOGRAPHY.bodyMedium.fontFamily as any,
-              fontSize: 14,
-              fontWeight: TYPOGRAPHY.bodyMedium.fontWeight as any,
-              lineHeight: 1.6 * 14,
-              color: colors.secondaryText,
-              textAlign: 'center',
-              marginBottom: 24,
-            }}>
-              This will remove the Islamic knowledge corpus from your device.
-            </Text>
-            <View style={{ flexDirection: 'row', gap: 12, width: '100%' }}>
-              <TouchableOpacity
-                style={{
-                  flex: 1,
-                  height: 48,
-                  borderRadius: 12,
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                  backgroundColor: colors.border,
-                }}
-                onPress={() => {
-                  setShowDeleteDialog(false);
-                  Vibration.vibrate(100);
-                }}
-              >
-                <Text style={{ fontSize: 15, fontWeight: '600', color: colors.mainText }}>
-                  Cancel
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={{
-                  flex: 1,
-                  height: 48,
-                  borderRadius: 12,
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                  backgroundColor: colors.error,
-                }}
-                onPress={confirmDeleteDatabase}
-              >
-                <Text style={{ fontSize: 15, fontWeight: '600', color: colors.onErrorContainer }}>
-                  Delete
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      )}
-    </View>
+      {renderDialog()}
+    </SafeAreaView>
   );
 }

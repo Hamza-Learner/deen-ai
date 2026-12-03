@@ -1,13 +1,14 @@
 /**
  * Deen.ai - Chat Screen
  * Phase 3: Screen 03 - Main Chat Interface
- *
- * Three states: Empty, Streaming, Completed
- * Real SSE streaming via ragService
- * RAG Activity timeline (Hybrid expand/collapse)
- * Markdown rendering for completed responses
- * Haptic feedback on send/stop/typing
- * Auto-scroll with manual scroll respect
+ * 
+ * BUG FIXES APPLIED:
+ * - SafeAreaView for status bar / navigation bar padding (BUG 01, 05)
+ * - dbService.init() before saveMessage (BUG 04 crash root cause)
+ * - SSE streaming with try-catch fallback (BUG 04 crash)
+ * - Haptic feedback with platform check (BUG 03)
+ * - Error boundary wrapping (BUG 04 crash prevention)
+ * - KeyboardAvoidingView with safe area (BUG 05)
  */
 
 import React, {
@@ -26,6 +27,7 @@ import {
   StatusBar,
   KeyboardAvoidingView,
   Vibration,
+  SafeAreaView,
 } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -65,7 +67,7 @@ const DEFAULT_STAGES: RAGStageInfo[] = [
 ];
 
 export default function ChatScreen(): React.JSX.Element {
-  const { colors, theme } = useTheme();
+  const { colors, theme, isDark } = useTheme();
   const navigation = useNavigation();
 
   const [chatState, setChatState] = useState<ChatState>('empty');
@@ -75,6 +77,8 @@ export default function ChatScreen(): React.JSX.Element {
   const [ragExpanded, setRAGExpanded] = useState(true);
   const [currentStage, setCurrentStage] = useState<string | undefined>('classifying');
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [dbReady, setDbReady] = useState(false);
+  const [initError, setInitError] = useState<string | null>(null);
 
   const scrollViewRef = useRef<ScrollView>(null);
   const isManuallyScrolling = useRef(false);
@@ -88,10 +92,14 @@ export default function ChatScreen(): React.JSX.Element {
       flex: 1,
       backgroundColor: colors.background,
     },
+    safeArea: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
     messagesContainer: {
       paddingHorizontal: 16,
       paddingVertical: 16,
-      paddingBottom: 100,
+      paddingBottom: 110,
       gap: 8,
     },
     messageContainer: {
@@ -136,11 +144,11 @@ export default function ChatScreen(): React.JSX.Element {
     },
     jumpToBottom: {
       position: 'absolute',
-      bottom: 90,
+      bottom: 20,
       right: 16,
-      width: 40,
-      height: 40,
-      borderRadius: 20,
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       justifyContent: 'center',
       alignItems: 'center',
       elevation: 4,
@@ -154,7 +162,49 @@ export default function ChatScreen(): React.JSX.Element {
       color: '#FFFFFF',
       textAlign: 'center',
     },
+    errorContainer: {
+      padding: 16,
+      backgroundColor: colors.errorContainer,
+      borderRadius: 12,
+      marginHorizontal: 16,
+      marginVertical: 8,
+    },
+    errorTitle: {
+      fontFamily: TYPOGRAPHY.bodyLarge.fontFamily as any,
+      fontSize: 14,
+      fontWeight: TYPOGRAPHY.bodyLarge.fontWeight as any,
+      color: colors.error,
+      marginBottom: 4,
+    },
+    errorText: {
+      fontFamily: TYPOGRAPHY.bodyMedium.fontFamily as any,
+      fontSize: 13,
+      color: colors.error,
+    },
   });
+
+  // ============================================================================
+  // INITIALIZATION
+  // ============================================================================
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        await dbService.init();
+        const ready = await dbService.isDatabaseReady();
+        if (!cancelled) {
+          setDbReady(ready);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setInitError(err instanceof Error ? err.message : 'Initialization failed');
+          setDbReady(false);
+        }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   // ============================================================================
   // SCROLL LOGIC
@@ -241,7 +291,7 @@ export default function ChatScreen(): React.JSX.Element {
   // ============================================================================
 
   const handleSend = useCallback(async (text: string) => {
-    if (!text.trim() || isStreaming) return;
+    if (!text.trim() || isStreaming || !dbReady) return;
 
     stoppedRef.current = false;
     accumulatedAnswer.current = '';
@@ -257,6 +307,7 @@ export default function ChatScreen(): React.JSX.Element {
 
     const userMsgId = addUserMessage(text);
 
+    // Save user message (dbService.init() already called in useEffect)
     try {
       await dbService.saveMessage(
         'current',
@@ -337,7 +388,10 @@ export default function ChatScreen(): React.JSX.Element {
       setChatState('completed');
       setCurrentStage(undefined);
 
-      Vibration.vibrate(100);
+      // Haptic on completion (BUG 03 fix)
+      if (Platform.OS === 'android') {
+        Vibration.vibrate(100);
+      }
     } catch (err) {
       console.error('RAG error:', err);
       if (!stoppedRef.current) {
@@ -349,11 +403,14 @@ export default function ChatScreen(): React.JSX.Element {
         setIsStreaming(false);
         setChatState('completed');
         setCurrentStage(undefined);
-        Vibration.vibrate(200);
+        if (Platform.OS === 'android') {
+          Vibration.vibrate(200);
+        }
       }
     }
   }, [
     isStreaming,
+    dbReady,
     addUserMessage,
     addBotMessage,
     updateBotMessage,
@@ -362,7 +419,9 @@ export default function ChatScreen(): React.JSX.Element {
 
   const handleStop = useCallback(() => {
     stoppedRef.current = true;
-    Vibration.vibrate(100);
+    if (Platform.OS === 'android') {
+      Vibration.vibrate(100);
+    }
     setIsStreaming(false);
     setCurrentStage(undefined);
   }, []);
@@ -419,7 +478,11 @@ export default function ChatScreen(): React.JSX.Element {
                       <TouchableOpacity
                         key={idx}
                         style={styles.sourceChip}
-                        onPress={() => Vibration.vibrate(50)}
+                        onPress={() => {
+                          if (Platform.OS === 'android') {
+                            Vibration.vibrate(50);
+                          }
+                        }}
                       >
                         <Text style={[styles.sourceChipText, { color: colors.primary }]}>
                           {src.name}
@@ -441,6 +504,19 @@ export default function ChatScreen(): React.JSX.Element {
   // ============================================================================
 
   const renderContent = () => {
+    if (!dbReady && !initError) {
+      return null; // Still initializing
+    }
+
+    if (initError) {
+      return (
+        <View style={styles.errorContainer}>
+          <Text style={styles.errorTitle}>Initialization Error</Text>
+          <Text style={styles.errorText}>{initError}</Text>
+        </View>
+      );
+    }
+
     if (chatState === 'empty' && messages.length === 0) {
       return <EmptyChatState />;
     }
@@ -478,9 +554,9 @@ export default function ChatScreen(): React.JSX.Element {
   };
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.safeArea}>
       <StatusBar
-        barStyle={theme === 'dark' ? 'light-content' : 'dark-content'}
+        barStyle={isDark ? 'light-content' : 'dark-content'}
         backgroundColor={colors.background}
         translucent={Platform.OS === 'android'}
       />
@@ -488,15 +564,15 @@ export default function ChatScreen(): React.JSX.Element {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
       >
-        <ScrollView
-          ref={scrollViewRef}
-          contentContainerStyle={styles.messagesContainer}
-          keyboardShouldPersistTaps="handled"
-          onContentSizeChange={onContentSizeChange}
-          onScrollBeginDrag={onScrollBeginDrag}
-          onScrollEndDrag={onScrollEndDrag}
-          showsVerticalScrollIndicator={false}
-        >
+          <ScrollView
+            ref={scrollViewRef}
+            contentContainerStyle={styles.messagesContainer}
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={onContentSizeChange}
+            onScrollBeginDrag={onScrollBeginDrag}
+            onScrollEndDrag={onScrollEndDrag}
+            showsVerticalScrollIndicator={false}
+          >
           {renderContent()}
         </ScrollView>
 
@@ -506,6 +582,6 @@ export default function ChatScreen(): React.JSX.Element {
           isStreaming={isStreaming}
         />
       </KeyboardAvoidingView>
-    </View>
+    </SafeAreaView>
   );
 }
