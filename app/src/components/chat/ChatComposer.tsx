@@ -39,6 +39,7 @@ export function ChatComposer({ onSend, onStop, isStreaming, disabled = false }: 
 
   const handleSendPress = useCallback(() => {
     if (!text.trim() || disabled || isStreaming) return;
+    console.log('[ChatComposer] handleSendPress called:', text.substring(0, 50));
     Vibration.vibrate(100);
     sendScale.value = withSpring(0.92, { damping: 18, stiffness: 300, mass: 1 });
     setTimeout(() => {
@@ -46,6 +47,7 @@ export function ChatComposer({ onSend, onStop, isStreaming, disabled = false }: 
     }, 150);
     onSend(text);
     setText('');
+    console.log('[ChatComposer] onSend called, input cleared');
   }, [text, disabled, isStreaming, onSend, sendScale]);
 
   const handleStopPress = useCallback(() => {

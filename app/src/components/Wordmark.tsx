@@ -24,7 +24,6 @@ import Animated, {
   withTiming,
   withDelay,
 } from 'react-native-reanimated';
-import * as Font from 'expo-font';
 
 import { WORDMARK_CHARS, SPLASH_TIMING, WORDMARK_SPRING_CONFIG, createCharAnimations, startCharAnimation, charAnimatedStyle } from '../motion/splashMotion';
 import { TYPOGRAPHY } from '../theme/typography';
@@ -38,20 +37,14 @@ interface WordmarkProps {
 const WORDMARK_TEXT = 'Deen.ai';
 
 export function Wordmark({ textColor, reducedMotion, onAnimationComplete }: WordmarkProps) {
-  const fontsLoaded = useRef(false);
   const animationCompleteRef = useRef(false);
-
-  // Font loading - attempt to load IBM Plex Sans locally.
-  // Font files should be added to app/assets/fonts/ in production.
-  // For now, loads empty map (always ready) and falls back to system sans-serif.
-  const [fontsReady] = Font.useFonts({});
 
   // Create shared values for each character
   const charValues = WORDMARK_CHARS.map(() => createCharAnimations());
 
-  // Start animations when component mounts and fonts are ready
+  // Start animations on mount
   useEffect(() => {
-    if (!fontsReady || animationCompleteRef.current) return;
+    if (animationCompleteRef.current) return;
 
     WORDMARK_CHARS.forEach((_, index) => {
       startCharAnimation(index, charValues[index], reducedMotion);
@@ -66,7 +59,7 @@ export function Wordmark({ textColor, reducedMotion, onAnimationComplete }: Word
     }, SPLASH_TIMING.wordmarkDelay + (WORDMARK_CHARS.length - 1) * SPLASH_TIMING.characterStagger + 600);
 
     return () => clearTimeout(completionTimer);
-  }, [fontsReady, reducedMotion, onAnimationComplete]);
+  }, [reducedMotion, onAnimationComplete]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -75,7 +68,7 @@ export function Wordmark({ textColor, reducedMotion, onAnimationComplete }: Word
     };
   }, []);
 
-  const fontFamily = fontsReady ? 'IBM Plex Sans' : TYPOGRAPHY.wordmark.fontFamily;
+  const fontFamily = TYPOGRAPHY.wordmark.fontFamily;
 
   return (
     <View style={styles.container}>

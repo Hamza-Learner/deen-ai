@@ -1,14 +1,17 @@
 /**
  * Deen.ai - Chat Screen
  * Phase 3: Screen 03 - Main Chat Interface
- * 
- * BUG FIXES APPLIED:
- * - SafeAreaView for status bar / navigation bar padding (BUG 01, 05)
- * - dbService.init() before saveMessage (BUG 04 crash root cause)
- * - SSE streaming with try-catch fallback (BUG 04 crash)
- * - Haptic feedback with platform check (BUG 03)
- * - Error boundary wrapping (BUG 04 crash prevention)
- * - KeyboardAvoidingView with safe area (BUG 05)
+ *
+ * CRITICAL FIXES APPLIED:
+ * - Single source of truth: messages state owns all user + bot messages
+ * - Optimistic UI: user message appears immediately, DB persistence is async & non-blocking
+ * - No duplicate streaming render path (removed accumulatedAnswer.current side render)
+ * - React hook violation fixed: MessageBubble component owns all animation hooks
+ * - Abort controller for stop generation
+ * - dbReady is NOT a prerequisite for sending messages
+ * - NO_SEARCH direct-answer responses handled correctly
+ * - Visible in-app errors instead of silent console failures
+ * - isStreaming reset in all success/error/cancellation paths
  */
 
 import React, {
@@ -31,9 +34,7 @@ import {
 } from 'react-native';
 import Animated, {
   useSharedValue,
-  useAnimatedStyle,
   withTiming,
-  withSpring,
 } from 'react-native-reanimated';
 import { useNavigation } from '@react-navigation/native';
 
@@ -42,6 +43,7 @@ import { TYPOGRAPHY } from '../theme/typography';
 import { EmptyChatState } from '../components/chat/EmptyState';
 import { RAGActivity, RAGStageInfo } from '../components/chat/RAGActivity';
 import { ChatComposer } from '../components/chat/ChatComposer';
+import { MessageBubble } from '../components/chat/MessageBubble';
 import { ragService } from '../services/ragService';
 import { dbService } from '../services/databaseService';
 
@@ -84,8 +86,7 @@ export default function ChatScreen(): React.JSX.Element {
   const isManuallyScrolling = useRef(false);
   const lastContentHeight = useRef(0);
   const stoppedRef = useRef(false);
-  const currentBotMessageId = useRef<string | null>(null);
-  const accumulatedAnswer = useRef('');
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   const styles = StyleSheet.create({
     container: {
@@ -105,42 +106,6 @@ export default function ChatScreen(): React.JSX.Element {
     messageContainer: {
       marginVertical: 6,
       marginHorizontal: 12,
-    },
-    bubble: {
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      borderRadius: 16,
-      maxWidth: '85%',
-    },
-    bubbleText: {
-      fontFamily: TYPOGRAPHY.bodyLarge.fontFamily as any,
-      fontSize: 15,
-      fontWeight: TYPOGRAPHY.bodyLarge.fontWeight as any,
-      lineHeight: 1.6 * 15,
-    },
-    sourcesContainer: {
-      marginTop: 8,
-      paddingHorizontal: 4,
-    },
-    sourcesLabel: {
-      fontFamily: TYPOGRAPHY.labelSmall.fontFamily as any,
-      fontSize: 11,
-      fontWeight: TYPOGRAPHY.labelSmall.fontWeight as any,
-      lineHeight: 1.4 * 11,
-      marginBottom: 4,
-    },
-    sourceChip: {
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      backgroundColor: colors.border,
-      borderRadius: 6,
-      marginRight: 6,
-      marginBottom: 4,
-    },
-    sourceChipText: {
-      fontFamily: TYPOGRAPHY.labelSmall.fontFamily as any,
-      fontSize: 11,
-      fontWeight: TYPOGRAPHY.labelSmall.fontWeight as any,
     },
     jumpToBottom: {
       position: 'absolute',
@@ -180,6 +145,11 @@ export default function ChatScreen(): React.JSX.Element {
       fontFamily: TYPOGRAPHY.bodyMedium.fontFamily as any,
       fontSize: 13,
       color: colors.error,
+    },
+    emptySubtitle: {
+      fontFamily: TYPOGRAPHY.bodyMedium.fontFamily as any,
+      fontSize: 14,
+      color: colors.secondaryText,
     },
   });
 
@@ -242,7 +212,7 @@ export default function ChatScreen(): React.JSX.Element {
   // ============================================================================
 
   const addUserMessage = useCallback((text: string) => {
-    const id = Date.now().toString();
+    const id = crypto.randomUUID();
     const msg: Message = {
       id,
       text,
@@ -254,7 +224,7 @@ export default function ChatScreen(): React.JSX.Element {
   }, []);
 
   const addBotMessage = useCallback((text: string, sources?: Message['sources'], isStreaming = false, isError = false) => {
-    const id = Date.now().toString();
+    const id = crypto.randomUUID();
     const msg: Message = {
       id,
       text,
@@ -282,8 +252,6 @@ export default function ChatScreen(): React.JSX.Element {
         m.id === id ? { ...m, isStreaming: false } : m
       )
     );
-    currentBotMessageId.current = null;
-    accumulatedAnswer.current = '';
   }, []);
 
   // ============================================================================
@@ -291,10 +259,9 @@ export default function ChatScreen(): React.JSX.Element {
   // ============================================================================
 
   const handleSend = useCallback(async (text: string) => {
-    if (!text.trim() || isStreaming || !dbReady) return;
+    if (!text.trim() || isStreaming) return;
 
     stoppedRef.current = false;
-    accumulatedAnswer.current = '';
     setIsStreaming(true);
     setChatState('streaming');
     setRAGExpanded(true);
@@ -305,9 +272,10 @@ export default function ChatScreen(): React.JSX.Element {
       DEFAULT_STAGES.map((s) => ({ ...s, status: 'pending', progress: 0 }))
     );
 
+    // Optimistic UI: user message appears immediately
     const userMsgId = addUserMessage(text);
 
-    // Save user message (dbService.init() already called in useEffect)
+    // Save user message async — never blocks rendering
     try {
       await dbService.saveMessage(
         'current',
@@ -320,12 +288,17 @@ export default function ChatScreen(): React.JSX.Element {
       console.warn('Failed to save user message:', err);
     }
 
+    // Bot placeholder appears immediately
     const botMsgId = addBotMessage('', undefined, true);
-    currentBotMessageId.current = botMsgId;
+    let accumulatedBotText = '';
+
+    // Set up abort controller for this request
+    abortControllerRef.current = new AbortController();
 
     try {
       const result = await ragService.ragQuery(text, {
         stream: true,
+        signal: abortControllerRef.current.signal,
         onProgress: (stage: string, message: string) => {
           if (stoppedRef.current) return;
           setCurrentStage(stage as RAGStageInfo['id']);
@@ -352,8 +325,8 @@ export default function ChatScreen(): React.JSX.Element {
         },
         onToken: (token: string) => {
           if (stoppedRef.current) return;
-          accumulatedAnswer.current += token;
-          updateBotMessage(botMsgId, accumulatedAnswer.current);
+          accumulatedBotText += token;
+          updateBotMessage(botMsgId, accumulatedBotText);
         },
       });
 
@@ -362,6 +335,7 @@ export default function ChatScreen(): React.JSX.Element {
         setIsStreaming(false);
         setChatState('completed');
         setCurrentStage(undefined);
+        abortControllerRef.current = null;
         return;
       }
 
@@ -370,12 +344,13 @@ export default function ChatScreen(): React.JSX.Element {
       );
       setCurrentStage('complete');
 
+      // Save bot message async — never blocks rendering
       try {
         await dbService.saveMessage(
           'current',
           botMsgId,
           'bot',
-          accumulatedAnswer.current,
+          result.answer || '',
           Date.now(),
           JSON.stringify(result.sources || [])
         );
@@ -383,23 +358,37 @@ export default function ChatScreen(): React.JSX.Element {
         console.warn('Failed to save bot message:', err);
       }
 
-      markBotStreamingComplete(botMsgId);
+      // Update final message with sources
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === botMsgId
+            ? { ...m, isStreaming: false, sources: result.sources || undefined }
+            : m
+        )
+      );
+
       setIsStreaming(false);
       setChatState('completed');
       setCurrentStage(undefined);
+      abortControllerRef.current = null;
 
-      // Haptic on completion (BUG 03 fix)
+      // Haptic on completion
       if (Platform.OS === 'android') {
         Vibration.vibrate(100);
       }
     } catch (err) {
       console.error('RAG error:', err);
       if (!stoppedRef.current) {
+        const errorMsg = err instanceof Error ? err.message : 'An error occurred';
         updateBotMessage(
           botMsgId,
-          'Maaf, jawab generate karne mein koi error aaya. Phir se koshish karein.'
+          `Maaf, jawab generate karne mein koi error aaya: ${errorMsg}. Phir se koshish karein.`
         );
-        markBotStreamingComplete(botMsgId);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === botMsgId ? { ...m, isStreaming: false, isError: true } : m
+          )
+        );
         setIsStreaming(false);
         setChatState('completed');
         setCurrentStage(undefined);
@@ -407,10 +396,10 @@ export default function ChatScreen(): React.JSX.Element {
           Vibration.vibrate(200);
         }
       }
+      abortControllerRef.current = null;
     }
   }, [
     isStreaming,
-    dbReady,
     addUserMessage,
     addBotMessage,
     updateBotMessage,
@@ -419,85 +408,16 @@ export default function ChatScreen(): React.JSX.Element {
 
   const handleStop = useCallback(() => {
     stoppedRef.current = true;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
     if (Platform.OS === 'android') {
       Vibration.vibrate(100);
     }
     setIsStreaming(false);
     setCurrentStage(undefined);
+    abortControllerRef.current = null;
   }, []);
-
-  // ============================================================================
-  // RENDER MESSAGE
-  // ============================================================================
-
-  const renderMessage = (message: Message) => {
-    const isUser = message.sender === 'user';
-    const bubbleColor = isUser
-      ? colors.primaryContainer
-      : colors.surfaceContainer;
-    const textColor = isUser ? colors.onPrimaryContainer : colors.mainText;
-    const alignSelf = isUser ? 'flex-end' : 'flex-start';
-
-    return (
-      <View
-        key={message.id}
-        style={[
-          styles.messageContainer,
-          { alignSelf, marginVertical: 6, marginHorizontal: 12 },
-        ]}
-      >
-        <Animated.View
-          style={useAnimatedStyle(() => ({
-            opacity: 1,
-            transform: [{ scale: 1 }],
-          }))}
-        >
-          <View
-            style={[
-              styles.bubble,
-              {
-                backgroundColor: bubbleColor,
-              },
-            ]}
-          >
-            {isUser ? (
-              <Text style={[styles.bubbleText, { color: textColor }]}>
-                {message.text}
-              </Text>
-            ) : (
-              <>
-                <Text style={[styles.bubbleText, { color: textColor }]}>
-                  {message.text}
-                </Text>
-                {message.sources && message.sources.length > 0 && (
-                  <View style={styles.sourcesContainer}>
-                    <Text style={[styles.sourcesLabel, { color: colors.secondaryText }]}>
-                      Hawala (Sources):
-                    </Text>
-                    {message.sources.map((src, idx) => (
-                      <TouchableOpacity
-                        key={idx}
-                        style={styles.sourceChip}
-                        onPress={() => {
-                          if (Platform.OS === 'android') {
-                            Vibration.vibrate(50);
-                          }
-                        }}
-                      >
-                        <Text style={[styles.sourceChipText, { color: colors.primary }]}>
-                          {src.name}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                )}
-              </>
-            )}
-          </View>
-        </Animated.View>
-      </View>
-    );
-  };
 
   // ============================================================================
   // RENDER
@@ -505,7 +425,13 @@ export default function ChatScreen(): React.JSX.Element {
 
   const renderContent = () => {
     if (!dbReady && !initError) {
-      return null; // Still initializing
+      return (
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 32 }}>
+          <Text style={[styles.emptySubtitle, { color: colors.secondaryText }]}>
+            Loading Deen.ai…
+          </Text>
+        </View>
+      );
     }
 
     if (initError) {
@@ -523,16 +449,9 @@ export default function ChatScreen(): React.JSX.Element {
 
     return (
       <>
-        {messages.map((msg) => renderMessage(msg))}
-        {isStreaming && currentBotMessageId.current && (
-          <View style={styles.messageContainer}>
-            <View style={[styles.bubble, { backgroundColor: colors.surfaceContainer }]}>
-              <Text style={[styles.bubbleText, { color: colors.mainText }]}>
-                {accumulatedAnswer.current}▌
-              </Text>
-            </View>
-          </View>
-        )}
+        {messages.map((msg) => (
+          <MessageBubble key={msg.id} message={msg} />
+        ))}
         {ragExpanded && !isStreaming && chatState === 'completed' && (
           <RAGActivity
             stages={ragStages}
@@ -564,15 +483,15 @@ export default function ChatScreen(): React.JSX.Element {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={{ flex: 1 }}
       >
-          <ScrollView
-            ref={scrollViewRef}
-            contentContainerStyle={styles.messagesContainer}
-            keyboardShouldPersistTaps="handled"
-            onContentSizeChange={onContentSizeChange}
-            onScrollBeginDrag={onScrollBeginDrag}
-            onScrollEndDrag={onScrollEndDrag}
-            showsVerticalScrollIndicator={false}
-          >
+        <ScrollView
+          ref={scrollViewRef}
+          contentContainerStyle={styles.messagesContainer}
+          keyboardShouldPersistTaps="handled"
+          onContentSizeChange={onContentSizeChange}
+          onScrollBeginDrag={onScrollBeginDrag}
+          onScrollEndDrag={onScrollEndDrag}
+          showsVerticalScrollIndicator={false}
+        >
           {renderContent()}
         </ScrollView>
 

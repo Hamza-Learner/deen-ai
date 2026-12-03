@@ -36,11 +36,12 @@ const DEFAULT_MODE: ThemeMode = 'system';
 
 export function ThemeProvider({ children, defaultMode = DEFAULT_MODE }: { children: React.ReactNode; defaultMode?: ThemeMode }) {
   const [mode, setModeState] = useState<ThemeMode>(defaultMode);
-  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('dark');
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>(
+    defaultMode === 'system' ? ((Appearance.getColorScheme() || 'dark') as 'light' | 'dark') : defaultMode
+  );
   const [isInitialized, setIsInitialized] = useState(false);
 
   const systemTheme = Appearance.getColorScheme() || 'dark';
-
   const computeResolvedTheme = useCallback((themeMode: ThemeMode): 'light' | 'dark' => {
     if (themeMode === 'system') {
       return (systemTheme as 'light' | 'dark') || 'dark';

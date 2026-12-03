@@ -4,7 +4,7 @@
  * Individual download file row with progress and status
  */
 
-import React from 'react';
+import React, { useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -35,6 +35,15 @@ export function FileItem({ name, progress, bytes, total, speed, status, onRetry,
   const { colors } = useTheme();
 
   const progressAnim = useSharedValue(progress / 100);
+
+  // Animate progress bar whenever progress changes
+  useEffect(() => {
+    progressAnim.value = withSpring(progress / 100, {
+      damping: 18,
+      stiffness: 180,
+      mass: 1,
+    });
+  }, [progress]);
 
   const ringStyle = useAnimatedStyle(() => ({
     width: `${progressAnim.value * 100}%`,
@@ -69,7 +78,7 @@ export function FileItem({ name, progress, bytes, total, speed, status, onRetry,
       width: 32,
       height: 32,
       borderRadius: 16,
-      backgroundColor: '#F5F3F0',
+      backgroundColor: colors.surfaceContainerHigh,
       justifyContent: 'center',
       alignItems: 'center',
       marginRight: 12,

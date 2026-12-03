@@ -10,8 +10,12 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Animated,
 } from 'react-native';
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { useTheme } from '../../theme/ThemeProvider';
 import { TYPOGRAPHY } from '../../theme/typography';
@@ -54,15 +58,19 @@ export interface RAGActivityProps {
 export function RAGActivity({ stages, expanded, onToggle, currentStage }: RAGActivityProps) {
   const { colors } = useTheme();
 
-  const expandAnim = useState(new Animated.Value(expanded ? 1 : 0))[0];
+  const expandAnim = useSharedValue(expanded ? 1 : 0);
 
   useEffect(() => {
-    Animated.timing(expandAnim, {
-      toValue: expanded ? 1 : 0,
-      duration: 300,
-      useNativeDriver: true,
-    }).start();
-  }, [expanded, expandAnim]);
+    expandAnim.value = withTiming(expanded ? 1 : 0, { duration: 300 });
+  }, [expanded]);
+
+  const chevronAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${expandAnim.value * 180}deg` }],
+  }));
+
+  const sectionAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: expandAnim.value,
+  }));
 
   const completedCount = stages.filter((s) => s.status === 'completed').length;
   const totalCount = stages.length;
@@ -187,16 +195,13 @@ export function RAGActivity({ stages, expanded, onToggle, currentStage }: RAGAct
             {completedCount}/{totalCount}
           </Text>
         </View>
-        <Animated.View style={[
-          styles.chevron,
-          { transform: [{ rotate: `${(expandAnim as any).value * 180}deg` }] },
-        ]} />
+        <Animated.View style={[styles.chevron, chevronAnimatedStyle]} />
       </TouchableOpacity>
 
       {expanded && (
         <Animated.View style={[
           { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
-          { opacity: (expandAnim as any).value },
+          sectionAnimatedStyle,
         ]}>
           {stages.map((stage) => {
             const isActive = stage.id === currentStage;

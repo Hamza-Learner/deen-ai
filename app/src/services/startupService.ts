@@ -74,6 +74,10 @@ export async function initializeStartup(): Promise<StartupResult> {
         destination: 'Downloading',
         error: error instanceof Error ? error.message : 'Initialization failed',
       };
+    } finally {
+      // Reset single-flight promise so a fresh initialization can occur
+      // when genuinely required (e.g., after database deletion/re-download)
+      initializationPromise = null;
     }
   })();
 

@@ -25,10 +25,13 @@ export function EmptyChatState() {
   const composerOpacity = useSharedValue(0);
   const composerTranslateY = useSharedValue(12);
 
-  welcomeOpacity.value = withTiming(1, { duration: 600 });
-  welcomeScale.value = withSpring(1, { damping: 18, stiffness: 180, mass: 1 });
-  composerOpacity.value = withDelay(200, withTiming(1, { duration: 500 }));
-  composerTranslateY.value = withDelay(200, withSpring(0, { damping: 18, stiffness: 200, mass: 1 }));
+  // Initialize entrance animations on mount only — not on every render
+  React.useEffect(() => {
+    welcomeOpacity.value = withTiming(1, { duration: 600 });
+    welcomeScale.value = withSpring(1, { damping: 18, stiffness: 180, mass: 1 });
+    composerOpacity.value = withDelay(200, withTiming(1, { duration: 500 }));
+    composerTranslateY.value = withDelay(200, withSpring(0, { damping: 18, stiffness: 200, mass: 1 }));
+  }, []);
 
   const welcomeAnimatedStyle = useAnimatedStyle(() => ({
     opacity: welcomeOpacity.value,

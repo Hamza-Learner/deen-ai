@@ -41,7 +41,7 @@ import CONFIG from '../config';
 type RootStackParamList = {
   Splash: undefined;
   Downloading: undefined;
-  DirectChat: undefined;
+  Chat: undefined;
 };
 
 type ScreenState = 'idle' | 'downloading' | 'complete' | 'error';
@@ -229,7 +229,7 @@ export default function DownloadingScreen(): React.JSX.Element {
           // Auto-navigate to Chat after short delay
           setTimeout(() => {
             if (isMounted.current) {
-              navigation.replace('DirectChat');
+              navigation.replace('Chat');
             }
           }, 1500);
         } else {
