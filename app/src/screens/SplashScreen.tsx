@@ -9,7 +9,7 @@
  */
 
 import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, Platform } from 'react-native';
+import { View, Text, StyleSheet, Platform, Image } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
@@ -23,6 +23,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useTheme, Motion, triggerHaptic } from '../theme/ThemeProvider';
 import { DesignTokens } from '../theme/designTokens';
+import logo from '../../assets/logo.png';
 
 interface SplashScreenProps {
   onComplete: () => void;
@@ -83,8 +84,8 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
 
     // Complete after animations
     const timer = setTimeout(() => {
-      runOnJS(onComplete)();
-    }, 3000);
+      onComplete();
+    }, 2500);
 
     return () => clearTimeout(timer);
   }, []);
@@ -123,7 +124,7 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
       {/* Logo Animation */}
       <Animated.View style={styles.logoContainer}>
         <Animated.View style={logoStyle}>
-          <Text style={styles.logo}>🌙</Text>
+          <Image source={logo} style={styles.logoImage} resizeMode="contain" />
         </Animated.View>
         
         <Animated.Text style={[styles.appName, textStyle]}>
@@ -165,8 +166,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 48,
   },
-  logo: {
-    fontSize: 72,
+  logoImage: {
+    width: 120,
+    height: 120,
   },
   appName: {
     fontSize: 45,
@@ -174,11 +176,13 @@ const styles = StyleSheet.create({
     letterSpacing: 0,
     marginTop: 16,
     marginBottom: 8,
+    color: '#F8FAFC', // White text for dark theme
   },
   tagline: {
     fontSize: 16,
     fontWeight: '400',
     opacity: 0.7,
+    color: '#F8FAFC', // White text for dark theme
   },
   progressSection: {
     alignItems: 'center',
@@ -190,6 +194,7 @@ const styles = StyleSheet.create({
     fontWeight: '400',
     marginBottom: 16,
     opacity: 0.7,
+    color: '#F8FAFC', // White text for dark theme
   },
   progressTrack: {
     width: '100%',
@@ -208,5 +213,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '400',
     opacity: 0.5,
+    color: '#F8FAFC', // White text for dark theme
   },
 });

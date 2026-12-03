@@ -151,10 +151,12 @@ export default function DatabaseSetupScreen({ onComplete }: { onComplete: () => 
 
   const progressBarStyle = useAnimatedStyle(() => ({
     width: `${progressShared.value}%`,
+    // Material 3: smooth easing for determinate progress
   }));
 
   const waveStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: interpolate(waveOffset.value, [0, 1], [-360, 360]) }],
+    width: downloading ? '60%' : '100%', // Material 3: indeterminate shorter bar
   }));
 
   const downloadButtonStyle = useAnimatedStyle(() => ({
@@ -169,6 +171,21 @@ export default function DatabaseSetupScreen({ onComplete }: { onComplete: () => 
     opacity: completed ? 1 : 0,
     transform: [{ scale: completed ? 1 : 0.8 }],
   }));
+
+  // Material 3 Expressive: indeterminate progress animation
+  useEffect(() => {
+    if (downloading && downloadProgress < 10) {
+      // Show indeterminate animation initially
+      waveOffset.value = withRepeat(
+        withTiming(1, { duration: 1500, easing: Easing.linear }),
+        -1,
+        false
+      );
+    } else if (downloadProgress >= 10) {
+      // Switch to determinate
+      waveOffset.value = 0;
+    }
+  }, [downloading, downloadProgress]);
 
   return (
     <View style={styles.container}>
@@ -217,12 +234,12 @@ export default function DatabaseSetupScreen({ onComplete }: { onComplete: () => 
             </View>
           ) : (
             <View>
-              {/* Progress Bar */}
+              {/* Progress Bar - Material 3 Expressive Linear Progress */}
               <Animated.View style={[styles.progressContainer, progressStyle]}>
                 <View style={styles.progressTrack}>
                   <Animated.View style={[styles.progressBar, progressBarStyle]} />
-                  {/* Wavy overlay for expressive progress */}
-                  <Animated.View style={[styles.waveOverlay, waveStyle]} />
+                  {/* Material 3 Expressive: indeterminate animation when starting */}
+                  <Animated.View style={[styles.progressBarSecondary, waveStyle]} />
                 </View>
                 
                 <Animated.Text style={styles.progressText}>
@@ -408,11 +425,17 @@ const styles = StyleSheet.create({
   completedCard: {
     padding: 24,
     backgroundColor: 'rgba(34, 197, 94, 0.1)',
-    borderRadius: 16,
+    borderRadius: 24, // Material 3: larger radius for cards
     borderWidth: 1,
     borderColor: 'rgba(34, 197, 94, 0.3)',
     alignItems: 'center',
     gap: 12,
+    // Material 3 elevation
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 8,
+    elevation: 4,
   },
   completedIcon: {
     fontSize: 48,
@@ -432,26 +455,32 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 360,
     gap: 16,
+    // Material 3: card elevation
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 2,
   },
   progressTrack: {
     width: '100%',
     height: 8,
-    borderRadius: 4,
+    borderRadius: 9999, // Material 3: fully rounded
     backgroundColor: 'rgba(255,255,255,0.1)',
     overflow: 'hidden',
-    position: 'relative',
   },
   progressBar: {
     height: '100%',
-    borderRadius: 4,
+    borderRadius: 9999,
     backgroundColor: '#10B981',
   },
-  waveOverlay: {
+  progressBarSecondary: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
+    borderRadius: 9999,
     backgroundColor: 'rgba(16, 185, 129, 0.3)',
     opacity: 0.5,
   },
@@ -460,12 +489,14 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#10B981',
     textAlign: 'center',
+    fontFamily: 'System', // Material 3 uses system font
   },
   progressDetail: {
     fontSize: 13,
     fontWeight: '400',
     color: '#64748B',
     textAlign: 'center',
+    fontFamily: 'System',
   },
   buttonContainer: {
     marginTop: 32,
@@ -475,10 +506,17 @@ const styles = StyleSheet.create({
   },
   primaryButton: {
     paddingVertical: 16,
-    borderRadius: 9999,
+    paddingHorizontal: 32,
+    borderRadius: 9999, // Material 3: fully rounded pill
     backgroundColor: '#10B981',
     alignItems: 'center',
     justifyContent: 'center',
+    // Material 3: elevation shadow
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
   },
   primaryButtonText: {
     fontSize: 16,
@@ -487,6 +525,7 @@ const styles = StyleSheet.create({
   },
   secondaryButton: {
     paddingVertical: 16,
+    paddingHorizontal: 32,
     borderRadius: 9999,
     backgroundColor: 'rgba(255,255,255,0.1)',
     borderWidth: 1,
@@ -501,10 +540,16 @@ const styles = StyleSheet.create({
   },
   dangerButton: {
     paddingVertical: 16,
+    paddingHorizontal: 32,
     borderRadius: 9999,
     backgroundColor: '#EF4444',
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
   },
   dangerButtonText: {
     fontSize: 16,
@@ -515,7 +560,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
     padding: 16,
     backgroundColor: 'rgba(239, 68, 68, 0.1)',
-    borderRadius: 12,
+    borderRadius: 16, // Material 3: larger radius
     borderWidth: 1,
     borderColor: 'rgba(239, 68, 68, 0.3)',
     flexDirection: 'row',
@@ -554,7 +599,7 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 12,
     backgroundColor: 'rgba(255,255,255,0.03)',
-    borderRadius: 12,
+    borderRadius: 16, // Material 3: larger radius
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.05)',
     minWidth: 140,
