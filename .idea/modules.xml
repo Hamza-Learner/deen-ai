@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="ProjectModuleManager">
+    <modules>
+      <module fileurl="file://$PROJECT_DIR$/.kilo/.kilo.iml" filepath="$PROJECT_DIR$/.kilo/.kilo.iml" />
+      <module fileurl="file://$PROJECT_DIR$/app/android/.gradle/8.3/dependencies-accessors/423f0288fa7dffe069445ffa4b72952b4629a15a/423f0288fa7dffe069445ffa4b72952b4629a15a.iml" filepath="$PROJECT_DIR$/app/android/.gradle/8.3/dependencies-accessors/423f0288fa7dffe069445ffa4b72952b4629a15a/423f0288fa7dffe069445ffa4b72952b4629a15a.iml" />
+      <module fileurl="file://$PROJECT_DIR$/app/android/.gradle/8.3/dependencies-accessors/a7d08e74eb943a424e07a4d1b4241ced1539743e/a7d08e74eb943a424e07a4d1b4241ced1539743e.iml" filepath="$PROJECT_DIR$/app/android/.gradle/8.3/dependencies-accessors/a7d08e74eb943a424e07a4d1b4241ced1539743e/a7d08e74eb943a424e07a4d1b4241ced1539743e.iml" />
+      <module fileurl="file://$PROJECT_DIR$/app/android/app/app.iml" filepath="$PROJECT_DIR$/app/android/app/app.iml" />
+      <module fileurl="file://$PROJECT_DIR$/.idea/deen-ai-complete-project.iml" filepath="$PROJECT_DIR$/.idea/deen-ai-complete-project.iml" />
+    </modules>
+  </component>
+</project>
