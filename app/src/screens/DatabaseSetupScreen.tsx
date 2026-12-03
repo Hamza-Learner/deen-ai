@@ -8,7 +8,7 @@
  * - Auto-navigation on completion
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Platform, BackHandler, Dimensions, ScrollView } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -38,6 +38,7 @@ export default function DatabaseSetupScreen({ onComplete }: { onComplete: () => 
   const [totalFiles, setTotalFiles] = useState(22); // 21 parts + full_corpus
   const [error, setError] = useState<string | null>(null);
   const [completed, setCompleted] = useState(false);
+  const cancelledRef = useRef(false);
   
   // Animation values
   const logoScale = useSharedValue(0.8);
@@ -45,6 +46,7 @@ export default function DatabaseSetupScreen({ onComplete }: { onComplete: () => 
   const titleOpacity = useSharedValue(0);
   const progressOpacity = useSharedValue(0);
   const progressScale = useSharedValue(0);
+  const progressShared = useSharedValue(0);
   const waveOffset = useSharedValue(0);
   const buttonScale = useSharedValue(1);
   const cancelButtonScale = useSharedValue(1);
@@ -76,39 +78,48 @@ export default function DatabaseSetupScreen({ onComplete }: { onComplete: () => 
   }, []);
 
   const handleDownload = useCallback(async () => {
+    cancelledRef.current = false;
     setDownloading(true);
     setDownloadProgress(0);
+    progressShared.value = 0;
     setDownloadedFiles(0);
     setError(null);
     
     try {
-      await databaseDownloadService.downloadDatabase((percent) => {
+    await databaseDownloadService.downloadDatabase((percent, currentFileName) => {
+        if (cancelledRef.current) return;
         setDownloadProgress(percent);
+        progressShared.value = withTiming(percent, { duration: 250 });
         setDownloadedFiles(Math.round((percent / 100) * CONFIG.dbDownload.files.length));
-        setCurrentFile(`Downloading... ${percent}%`);
+      setCurrentFile(currentFileName || `Downloading... ${percent}%`);
       });
       
-      if (downloading) {
+      if (!cancelledRef.current) {
         setCompleted(true);
         setDownloading(false);
         setDownloadProgress(100);
+        progressShared.value = withTiming(100, { duration: 250 });
         triggerHaptic('success');
         
         // Auto-navigate after delay
         setTimeout(() => {
-          runOnJS(() => onComplete())();
-        }, 2000);
+          onComplete();
+        }, 1500);
       }
     } catch (err: any) {
-      setError(err.message || 'Download failed');
-      setDownloading(false);
-      triggerHaptic('error');
+      if (!cancelledRef.current) {
+        setError(err.message || 'Download failed');
+        setDownloading(false);
+        triggerHaptic('error');
+      }
     }
-  }, [downloading, onComplete]);
+  }, [onComplete]);
 
   const handleCancel = useCallback(() => {
+    cancelledRef.current = true;
     setDownloading(false);
     setDownloadProgress(0);
+    progressShared.value = 0;
     setDownloadedFiles(0);
     triggerHaptic('buttonPress');
   }, []);
@@ -139,11 +150,11 @@ export default function DatabaseSetupScreen({ onComplete }: { onComplete: () => 
   }));
 
   const progressBarStyle = useAnimatedStyle(() => ({
-    width: `${downloadProgress}%`,
+    width: `${progressShared.value}%`,
   }));
 
   const waveStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: (interpolate(waveOffset.value, [0, 1], ['-100%', '100%'] as unknown as number[]) as unknown) as number }],
+    transform: [{ translateX: interpolate(waveOffset.value, [0, 1], [-360, 360]) }],
   }));
 
   const downloadButtonStyle = useAnimatedStyle(() => ({
@@ -156,7 +167,7 @@ export default function DatabaseSetupScreen({ onComplete }: { onComplete: () => 
 
   const completedStyle = useAnimatedStyle(() => ({
     opacity: completed ? 1 : 0,
-    transform: [{ scale: completed ? withSpring(1, { stiffness: 300, damping: 25 }) : 0.8 }],
+    transform: [{ scale: completed ? 1 : 0.8 }],
   }));
 
   return (
@@ -220,7 +231,7 @@ export default function DatabaseSetupScreen({ onComplete }: { onComplete: () => 
                 
                 <Animated.Text style={styles.progressDetail}>
                   {downloading 
-                    ? `${downloadedFiles} of ${22} files • ${currentFile}`
+                    ? `${downloadedFiles} of ${CONFIG.dbDownload.files.length} files • ${currentFile}`
                     : 'Tap Download to begin'}
                 </Animated.Text>
               </Animated.View>
@@ -230,62 +241,72 @@ export default function DatabaseSetupScreen({ onComplete }: { onComplete: () => 
           {/* Buttons */}
           <View style={styles.buttonContainer}>
             {completed ? (
-              <TouchableOpacity
-                style={[styles.primaryButton, { transform: [{ scale: buttonScale.value }] }]}
-                onPress={() => onComplete()}
-                onPressIn={() => { buttonScale.value = withSpring(0.95, { stiffness: 500, damping: 35 }); triggerHaptic('buttonPress'); }}
-                onPressOut={() => { buttonScale.value = withSpring(1, { stiffness: 500, damping: 35 }); }}
-              >
-                <Text style={styles.primaryButtonText}>Continue to Deen.ai</Text>
-              </TouchableOpacity>
-            ) : downloading ? (
-              <>
+              <Animated.View style={downloadButtonStyle}>
                 <TouchableOpacity
-                  style={[styles.secondaryButton, { transform: [{ scale: cancelButtonScale.value }] }]}
-                  onPress={handleCancel}
-                  onPressIn={() => { cancelButtonScale.value = withSpring(0.95, { stiffness: 500, damping: 35 }); triggerHaptic('buttonPress'); }}
-                  onPressOut={() => { cancelButtonScale.value = withSpring(1, { stiffness: 500, damping: 35 }); }}
-                >
-                  <Text style={styles.secondaryButtonText}>Cancel</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.primaryButton, { transform: [{ scale: buttonScale.value }] }]}
-                  onPress={() => {}}
-                  disabled
-                >
-                  <Text style={styles.primaryButtonText}>Downloading...</Text>
-                </TouchableOpacity>
-              </>
-            ) : error ? (
-              <>
-                <TouchableOpacity
-                  style={[styles.secondaryButton, { transform: [{ scale: cancelButtonScale.value }] }]}
-                  onPress={handleRetry}
-                  onPressIn={() => { cancelButtonScale.value = withSpring(0.95, { stiffness: 500, damping: 35 }); triggerHaptic('buttonPress'); }}
-                  onPressOut={() => { cancelButtonScale.value = withSpring(1, { stiffness: 500, damping: 35 }); }}
-                >
-                  <Text style={styles.secondaryButtonText}>Retry</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.dangerButton, { transform: [{ scale: buttonScale.value }] }]}
-                  onPress={handleCancel}
+                  style={styles.primaryButton}
+                  onPress={() => onComplete()}
                   onPressIn={() => { buttonScale.value = withSpring(0.95, { stiffness: 500, damping: 35 }); triggerHaptic('buttonPress'); }}
                   onPressOut={() => { buttonScale.value = withSpring(1, { stiffness: 500, damping: 35 }); }}
                 >
-                  <Text style={styles.dangerButtonText}>Cancel</Text>
+                  <Text style={styles.primaryButtonText}>Continue to Deen.ai</Text>
                 </TouchableOpacity>
+              </Animated.View>
+            ) : downloading ? (
+              <>
+                <Animated.View style={cancelButtonStyle}>
+                  <TouchableOpacity
+                    style={styles.secondaryButton}
+                    onPress={handleCancel}
+                    onPressIn={() => { cancelButtonScale.value = withSpring(0.95, { stiffness: 500, damping: 35 }); triggerHaptic('buttonPress'); }}
+                    onPressOut={() => { cancelButtonScale.value = withSpring(1, { stiffness: 500, damping: 35 }); }}
+                  >
+                    <Text style={styles.secondaryButtonText}>Cancel</Text>
+                  </TouchableOpacity>
+                </Animated.View>
+                <Animated.View style={downloadButtonStyle}>
+                  <TouchableOpacity
+                    style={styles.primaryButton}
+                    onPress={() => {}}
+                    disabled
+                  >
+                    <Text style={styles.primaryButtonText}>Downloading...</Text>
+                  </TouchableOpacity>
+                </Animated.View>
+              </>
+            ) : error ? (
+              <>
+                <Animated.View style={cancelButtonStyle}>
+                  <TouchableOpacity
+                    style={styles.secondaryButton}
+                    onPress={handleRetry}
+                    onPressIn={() => { cancelButtonScale.value = withSpring(0.95, { stiffness: 500, damping: 35 }); triggerHaptic('buttonPress'); }}
+                    onPressOut={() => { cancelButtonScale.value = withSpring(1, { stiffness: 500, damping: 35 }); }}
+                  >
+                    <Text style={styles.secondaryButtonText}>Retry</Text>
+                  </TouchableOpacity>
+                </Animated.View>
+                <Animated.View style={downloadButtonStyle}>
+                  <TouchableOpacity
+                    style={styles.dangerButton}
+                    onPress={handleCancel}
+                    onPressIn={() => { buttonScale.value = withSpring(0.95, { stiffness: 500, damping: 35 }); triggerHaptic('buttonPress'); }}
+                    onPressOut={() => { buttonScale.value = withSpring(1, { stiffness: 500, damping: 35 }); }}
+                  >
+                    <Text style={styles.dangerButtonText}>Cancel</Text>
+                  </TouchableOpacity>
+                </Animated.View>
               </>
             ) : (
-              <>
+              <Animated.View style={downloadButtonStyle}>
                 <TouchableOpacity
-                  style={[styles.primaryButton, { transform: [{ scale: buttonScale.value }] }]}
+                  style={styles.primaryButton}
                   onPress={handleDownload}
                   onPressIn={() => { buttonScale.value = withSpring(0.95, { stiffness: 500, damping: 35 }); triggerHaptic('buttonPress'); }}
                   onPressOut={() => { buttonScale.value = withSpring(1, { stiffness: 500, damping: 35 }); }}
                 >
                   <Text style={styles.primaryButtonText}>Download Database (1.9 GB)</Text>
                 </TouchableOpacity>
-              </>
+              </Animated.View>
             )}
           </View>
 

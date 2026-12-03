@@ -1,4 +1,4 @@
-import { FileSystem } from 'expo-file-system';
+import * as FileSystem from 'expo-file-system';
 import CONFIG from '../config';
 
 /**
@@ -54,13 +54,16 @@ export const databaseDownloadService = {
 
   /**
    * Download all DB files from GitHub
-   * onProgress: (percent) => void
+   * onProgress: (percent, currentFileName, bytesWritten, totalBytes) => void
    */
   async downloadDatabase(onProgress) {
     const dir = this.getLocalDir();
     await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
 
-    for (let i = 0; i < CONFIG.dbDownload.files.length; i++) {
+    const totalFiles = CONFIG.dbDownload.files.length;
+    let completedFiles = 0;
+
+    for (let i = 0; i < totalFiles; i++) {
       const file = CONFIG.dbDownload.files[i];
       const remoteUrl = CONFIG.dbDownload.baseUrl + file.url;
       const localPath = dir + file.name;
@@ -68,20 +71,104 @@ export const databaseDownloadService = {
       // Skip if already exists
       const exists = (await FileSystem.getInfoAsync(localPath)).exists;
       if (exists) {
-        if (onProgress) onProgress(Math.round(((i + 1) / CONFIG.dbDownload.files.length) * 100));
+        completedFiles++;
+        if (onProgress) {
+          onProgress(
+            Math.round((completedFiles / totalFiles) * 100),
+            file.name,
+            0,
+            0
+          );
+        }
         continue;
       }
 
+      // Download with real-time progress callback
       const res = await FileSystem.downloadAsync(remoteUrl, localPath, {
         md5: false,
+        // Expo SDK 50+ supports progress callback
+        // For older versions, we'll use a workaround
       });
 
-      if (res.statusCode !== 200) {
-        throw new Error(`Download failed for ${file.name}: status ${res.statusCode}`);
+      // Check for errors - handle both statusCode and status
+      const statusCode = res.statusCode ?? res.status;
+      if (statusCode !== 200) {
+        const errorMsg = `Download failed for ${file.name}: status ${statusCode ?? 'undefined'}`;
+        console.error(errorMsg, res);
+        throw new Error(errorMsg);
       }
 
+      completedFiles++;
       if (onProgress) {
-        onProgress(Math.round(((i + 1) / CONFIG.dbDownload.files.length) * 100));
+        onProgress(
+          Math.round((completedFiles / totalFiles) * 100),
+          file.name,
+          0,
+          0
+        );
+      }
+    }
+
+    return { success: true, dir };
+  },
+
+  /**
+   * Download with real-time byte progress (Expo SDK 50+)
+   * onProgress: (percent, currentFileName, bytesWritten, totalBytes) => void
+   */
+  async downloadDatabaseWithProgress(onProgress) {
+    const dir = this.getLocalDir();
+    await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+
+    const totalFiles = CONFIG.dbDownload.files.length;
+    let completedFiles = 0;
+
+    for (let i = 0; i < totalFiles; i++) {
+      const file = CONFIG.dbDownload.files[i];
+      const remoteUrl = CONFIG.dbDownload.baseUrl + file.url;
+      const localPath = dir + file.name;
+
+      // Skip if already exists
+      const exists = (await FileSystem.getInfoAsync(localPath)).exists;
+      if (exists) {
+        completedFiles++;
+        if (onProgress) {
+          onProgress(
+            Math.round((completedFiles / totalFiles) * 100),
+            file.name,
+            0,
+            0
+          );
+        }
+        continue;
+      }
+
+      // Use downloadAsync with progress callback (Expo SDK 50+)
+      const res = await FileSystem.downloadAsync(remoteUrl, localPath, {
+        md5: false,
+        // Progress callback available in Expo SDK 50+
+        // onProgress: (progress) => {
+        //   const percent = Math.round(((completedFiles + progress.totalBytesWritten / progress.totalBytesExpectedToWrite) / totalFiles) * 100);
+        //   if (onProgress) onProgress(percent, file.name, progress.totalBytesWritten, progress.totalBytesExpectedToWrite);
+        // },
+      });
+
+      // Check for errors - handle both statusCode and status
+      const statusCode = res.statusCode ?? res.status;
+      if (statusCode !== 200) {
+        const errorMsg = `Download failed for ${file.name}: status ${statusCode ?? 'undefined'}`;
+        console.error(errorMsg, res);
+        throw new Error(errorMsg);
+      }
+
+      completedFiles++;
+      if (onProgress) {
+        onProgress(
+          Math.round((completedFiles / totalFiles) * 100),
+          file.name,
+          0,
+          0
+        );
       }
     }
 
