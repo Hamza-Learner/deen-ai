@@ -982,7 +982,7 @@ Now think through this and produce the COMPLETE answer in Beautiful Markdown fol
           temperature: 0.2,
           max_tokens: dynamicMaxTokens,
           top_p: 0.9,
-          stream: true
+          stream: false
         };
 
         // If this is a continuation, append the previous partial answer context
@@ -1229,7 +1229,7 @@ Now think through this and produce the COMPLETE answer in Beautiful Markdown fol
       temperature: 0.2,
       max_tokens: dynamicMaxTokens,
       top_p: 0.9,
-      stream: true
+      stream: false
     };
 
     // If this is a continuation, append the previous partial answer context

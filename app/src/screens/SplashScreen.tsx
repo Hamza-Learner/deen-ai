@@ -1,285 +1,218 @@
 /**
- * Deen.ai Splash Screen
+ * SplashScreen - Deen.ai Launch Screen
  * 
- * Phase 2: Screen 01 - Splash Screen Implementation
- * 
+ * Material 3 Expressive with spring animations
  * Features:
- *   - Animated Deen.ai wordmark (sequential character reveal)
- *   - Tagline reveal after wordmark
- *   - Concurrent initialization (theme + database readiness)
- *   - Navigation handoff to Downloading or Chat route
- *   - Error state with retry
- *   - Reduced motion support
- *   - Single-flight initialization (Strict Mode safe)
+ * - Logo animation with spring bounce
+ * - Progress indicator for DB loading
+ * - Dynamic color support
  */
 
-import React, { useEffect, useRef, useState, useCallback } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  ActivityIndicator,
-  TouchableOpacity,
-  Platform,
-  AccessibilityInfo,
-  SafeAreaView,
-} from 'react-native';
+import React, { useEffect } from 'react';
+import { View, Text, StyleSheet, Platform, Image } from 'react-native';
 import Animated, {
   useSharedValue,
   useAnimatedStyle,
-  withTiming,
   withSpring,
   withDelay,
+  withTiming,
+  withRepeat,
+  Easing,
+  runOnJS,
+  interpolate,
 } from 'react-native-reanimated';
-import { useNavigation } from '@react-navigation/native';
-import type { StackNavigationProp } from '@react-navigation/stack';
+import { useTheme, Motion, triggerHaptic } from '../theme/ThemeProvider';
+import { DesignTokens } from '../theme/designTokens';
+import logo from '../../assets/logo.png';
 
-import { useTheme } from '../theme/ThemeProvider';
-import { TYPOGRAPHY } from '../theme/typography';
-import { Wordmark } from '../components/Wordmark';
-import { initializeStartup, StartupResult } from '../services/startupService';
-import { SPLASH_TIMING } from '../motion/splashMotion';
-
-type RootStackParamList = {
-  Splash: undefined;
-  Downloading: undefined;
-  Chat: undefined;
-};
-
-type SplashScreenNavigationProp = StackNavigationProp<RootStackParamList, 'Splash'>;
-
-interface SplashScreenProps {}
-
-export default function SplashScreen(): React.JSX.Element {
-  const { colors } = useTheme();
-  const navigation = useNavigation() as unknown as StackNavigationProp<RootStackParamList>;
-
-  // Refs for lifecycle and navigation safety
-  const isMounted = useRef(true);
-  const hasNavigated = useRef<boolean>(false);
-  const initResultRef = useRef<StartupResult | null>(null);
-  const wordmarkAnimationComplete = useRef<boolean>(false);
-
-  // Animation shared values
-  const taglineOpacity = useSharedValue<number>(0);
-  const taglineTranslateY = useSharedValue<number>(8);
-  const initComplete = useSharedValue<boolean>(false);
-
-  // Reduced motion detection
-  const [isReduceMotionEnabled, setIsReduceMotionEnabled] = useState(false);
-  const reducedMotionRef = useRef<boolean>(false);
-
-  // Error state
-  const [error, setError] = useState<string | null>(null);
-
-  // ============================================================================
-  // INITIALIZATION
-  // ============================================================================
-
-  const runInitialization = useCallback(async () => {
-    try {
-      const result = await initializeStartup();
-      if (isMounted.current && !hasNavigated.current) {
-        initResultRef.current = result;
-        initComplete.value = true;
-      }
-    } catch (err) {
-      if (isMounted.current && !hasNavigated.current) {
-        initResultRef.current = {
-          destination: 'Downloading',
-          error: err instanceof Error ? err.message : 'Initialization failed',
-        };
-        initComplete.value = true;
-      }
-    }
-  }, []);
-
-  // ============================================================================
-  // ANIMATION COMPLETION & NAVIGATION
-  // ============================================================================
-
-  const handleWordmarkComplete = useCallback(() => {
-    wordmarkAnimationComplete.current = true;
-    maybeNavigate();
-  }, []);
-
-  const maybeNavigate = useCallback(() => {
-    if (hasNavigated.current || !isMounted.current) return;
-    if (!wordmarkAnimationComplete.current || !initComplete.value) return;
-
-    const result = initResultRef.current;
-    if (!result) return;
-
-    hasNavigated.current = true;
-
-    if (result.error) {
-      setError(result.error);
-      return;
-    }
-
-    navigation.replace(result.destination);
-  }, [navigation]);
-
-  // ============================================================================
-  // EFFECTS
-  // ============================================================================
-
-  // Check reduced motion preference on mount
-  useEffect(() => {
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        setIsReduceMotionEnabled(enabled);
-        reducedMotionRef.current = enabled;
-      })
-      .catch(() => {
-        // Default to false if check fails
-      });
-  }, []);
-
-  // Start initialization and tagline animation concurrently with wordmark
-  useEffect(() => {
-    // Start initialization (runs concurrently with animation)
-    runInitialization();
-
-    // Start tagline animation after wordmark delay
-    if (reducedMotionRef.current) {
-      taglineOpacity.value = withTiming(1, { duration: 200 });
-      taglineTranslateY.value = 0;
-    } else {
-      const taglineDelay = SPLASH_TIMING.wordmarkDelay +
-        (7 - 1) * SPLASH_TIMING.characterStagger;
-      taglineOpacity.value = withDelay(taglineDelay, withTiming(1, { duration: SPLASH_TIMING.taglineFade }));
-      taglineTranslateY.value = withDelay(taglineDelay, withSpring(0, {
-        damping: 18,
-        stiffness: 200,
-        mass: 1,
-      }));
-    }
-
-    return () => {
-      isMounted.current = false;
-    };
-  }, [runInitialization, reducedMotionRef.current]);
-
-  // ============================================================================
-  // RENDER
-  // ============================================================================
-
-  const taglineAnimatedStyle = useAnimatedStyle(() => ({
-    opacity: taglineOpacity.value,
-    transform: [{ translateY: taglineTranslateY.value }],
-  }));
-
-  const errorContent = (
-    <View style={styles.errorContainer}>
-      <Text style={[styles.errorTitle, { color: colors.mainText }]}>
-        Initialization failed
-      </Text>
-      <Text style={[styles.errorMessage, { color: colors.secondaryText }]}>
-        {error}
-      </Text>
-      <TouchableOpacity
-        style={[styles.retryButton, { backgroundColor: colors.primary }]}
-        onPress={() => {
-          setError(null);
-          hasNavigated.current = false;
-          initComplete.value = false;
-          wordmarkAnimationComplete.current = false;
-          initResultRef.current = null;
-          runInitialization();
-        }}
-      >
-        <Text style={[styles.retryText, { color: colors.onPrimary }]}>Retry</Text>
-      </TouchableOpacity>
-    </View>
-  );
-
-  const content = error ? (
-    errorContent
-  ) : (
-    <View style={styles.content}>
-      <Wordmark
-        textColor={colors.mainText}
-        reducedMotion={isReduceMotionEnabled}
-        onAnimationComplete={handleWordmarkComplete}
-      />
-      <Animated.View style={[styles.taglineContainer, taglineAnimatedStyle]}>
-        <Text style={[styles.tagline, { color: colors.secondaryText }]}>
-          Islamic knowledge, thoughtfully.
-        </Text>
-      </Animated.View>
-      {!wordmarkAnimationComplete.current && !error && (
-        <View style={styles.initIndicator}>
-          <ActivityIndicator size="small" color={colors.primary} />
-        </View>
-      )}
-    </View>
-  );
-
-  return (
-    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
-      {content}
-    </SafeAreaView>
-  );
+interface SplashScreenProps {
+  onComplete: () => void;
 }
 
-// ============================================================================
-// STYLES
-// ============================================================================
+export default function SplashScreen({ onComplete }: SplashScreenProps) {
+  const { colors, tokens, isDark } = useTheme();
+  
+  // Animation values
+  const logoScale = useSharedValue(0.8);
+  const logoOpacity = useSharedValue(0);
+  const textOpacity = useSharedValue(0);
+  const taglineOpacity = useSharedValue(0);
+  const progress = useSharedValue(0);
+  const progressWidth = useSharedValue(0);
+  const loadingTextOpacity = useSharedValue(0);
+
+  // Trigger animations on mount
+  useEffect(() => {
+    // Logo animation - spring bounce entrance
+    logoScale.value = withSpring(1, { 
+      stiffness: 300, 
+      damping: 20, 
+      mass: 1 
+    });
+    
+    logoOpacity.value = withDelay(100, withTiming(1, { 
+      duration: 500, 
+      easing: Easing.out(Easing.cubic) 
+    }));
+
+    // Text fade in
+    textOpacity.value = withDelay(400, withTiming(1, { 
+      duration: 600, 
+      easing: Easing.out(Easing.cubic) 
+    }));
+
+    // Tagline
+    taglineOpacity.value = withDelay(600, withTiming(1, { 
+      duration: 600, 
+      easing: Easing.out(Easing.cubic) 
+    }));
+
+    // Progress bar animation
+    progress.value = withDelay(800, withTiming(1, { 
+      duration: 1500, 
+      easing: Easing.linear 
+    }));
+
+    progressWidth.value = withDelay(800, withTiming(1, { 
+      duration: 1500, 
+      easing: Easing.linear 
+    }));
+
+    loadingTextOpacity.value = withDelay(1000, withTiming(1, { 
+      duration: 500 
+    }));
+
+    // Complete after animations
+    const timer = setTimeout(() => {
+      onComplete();
+    }, 2500);
+
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Animated styles
+  const logoStyle = useAnimatedStyle(() => ({
+    transform: [
+      { scale: logoScale.value },
+    ],
+    opacity: logoOpacity.value,
+  }));
+
+  const textStyle = useAnimatedStyle(() => ({
+    opacity: textOpacity.value,
+    transform: [{ translateY: interpolate(textOpacity.value, [0, 1], [20, 0]) }],
+  }));
+
+  const taglineStyle = useAnimatedStyle(() => ({
+    opacity: taglineOpacity.value,
+  }));
+
+  const progressContainerStyle = useAnimatedStyle(() => ({
+    opacity: loadingTextOpacity.value,
+  }));
+
+  const progressBarStyle = useAnimatedStyle(() => ({
+    width: `${interpolate(progressWidth.value, [0, 1], [0, 100])}%`,
+  }));
+
+  const loadingTextStyle = useAnimatedStyle(() => ({
+    opacity: loadingTextOpacity.value,
+  }));
+
+  return (
+    <View style={styles.container}>
+      {/* Logo Animation */}
+      <Animated.View style={styles.logoContainer}>
+        <Animated.View style={logoStyle}>
+          <Image source={logo} style={styles.logoImage} resizeMode="contain" />
+        </Animated.View>
+        
+        <Animated.Text style={[styles.appName, textStyle]}>
+          Deen.ai
+        </Animated.Text>
+        
+        <Animated.Text style={[styles.tagline, taglineStyle]}>
+          Ilm se roshni tak
+        </Animated.Text>
+      </Animated.View>
+
+      {/* Progress Section */}
+      <Animated.View style={[styles.progressSection, progressContainerStyle]}>
+        <Animated.Text style={[styles.loadingText, loadingTextStyle]}>
+          Preparing your library...
+        </Animated.Text>
+        
+        <View style={styles.progressTrack}>
+          <Animated.View style={[styles.progressBar, progressBarStyle]} />
+        </View>
+        
+        <Animated.Text style={[styles.poweredBy, loadingTextStyle]}>
+          Powered by NVIDIA NIM
+        </Animated.Text>
+      </Animated.View>
+    </View>
+  );
+}
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: '#0A0A0C', // Will be overridden by theme
     justifyContent: 'center',
     alignItems: 'center',
+    padding: 24,
   },
-  content: {
-    flex: 1,
-    justifyContent: 'center',
+  logoContainer: {
     alignItems: 'center',
-    paddingHorizontal: 24,
+    marginBottom: 48,
   },
-  taglineContainer: {
+  logoImage: {
+    width: 120,
+    height: 120,
+  },
+  appName: {
+    fontSize: 45,
+    fontWeight: '400',
+    letterSpacing: 0,
     marginTop: 16,
-    alignItems: 'center',
+    marginBottom: 8,
+    color: '#F8FAFC', // White text for dark theme
   },
   tagline: {
-    fontFamily: TYPOGRAPHY.tagline.fontFamily,
-    fontSize: TYPOGRAPHY.tagline.fontSize,
-    fontWeight: TYPOGRAPHY.tagline.fontWeight as any,
-    lineHeight: TYPOGRAPHY.tagline.lineHeight * TYPOGRAPHY.tagline.fontSize,
-    letterSpacing: TYPOGRAPHY.tagline.letterSpacing,
-    textAlign: 'center',
+    fontSize: 16,
+    fontWeight: '400',
+    opacity: 0.7,
+    color: '#F8FAFC', // White text for dark theme
   },
-  initIndicator: {
-    marginTop: 24,
-  },
-  errorContainer: {
-    flex: 1,
-    justifyContent: 'center',
+  progressSection: {
     alignItems: 'center',
-    paddingHorizontal: 32,
+    width: '100%',
+    maxWidth: 300,
   },
-  errorTitle: {
-    fontSize: TYPOGRAPHY.bodyLarge.fontSize,
-    fontWeight: TYPOGRAPHY.bodyLarge.fontWeight as any,
-    marginBottom: 8,
-    textAlign: 'center',
+  loadingText: {
+    fontSize: 14,
+    fontWeight: '400',
+    marginBottom: 16,
+    opacity: 0.7,
+    color: '#F8FAFC', // White text for dark theme
   },
-  errorMessage: {
-    fontSize: TYPOGRAPHY.bodyMedium.fontSize,
-    fontWeight: TYPOGRAPHY.bodyMedium.fontWeight as any,
-    marginBottom: 20,
-    textAlign: 'center',
-    lineHeight: TYPOGRAPHY.bodyMedium.lineHeight * TYPOGRAPHY.bodyMedium.fontSize,
+  progressTrack: {
+    width: '100%',
+    height: 4,
+    borderRadius: 9999,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    overflow: 'hidden',
+    marginBottom: 16,
   },
-  retryButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 8,
+  progressBar: {
+    height: '100%',
+    borderRadius: 9999,
+    backgroundColor: '#10B981',
   },
-  retryText: {
-    fontSize: TYPOGRAPHY.bodyMedium.fontSize,
-    fontWeight: TYPOGRAPHY.bodyMedium.fontWeight as any,
+  poweredBy: {
+    fontSize: 12,
+    fontWeight: '400',
+    opacity: 0.5,
+    color: '#F8FAFC', // White text for dark theme
   },
 });

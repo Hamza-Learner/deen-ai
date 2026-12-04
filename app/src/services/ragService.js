@@ -1326,97 +1326,59 @@ Answer:`;
 
   /**
    * Stream answer via NVIDIA Chat API (SSE)
-   * React Native compatible: tries Web Streams API first, falls back to
-   * non-streaming response with token simulation if getReader is unavailable.
    */
-  async streamAnswer(messages, onToken, temperature = 0.3, externalSignal) {
+  async streamAnswer(messages, onToken, temperature = 0.3) {
     const controller = new AbortController();
-    const effectiveSignal = externalSignal || controller.signal;
+    const res = await fetch(CONFIG.nvidiaBaseUrl + '/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + CONFIG.nvidiaApiKey,
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        Cache: 'no-cache',
+      },
+      body: JSON.stringify({
+        model: CONFIG.models.chat,
+        messages,
+        temperature,
+        max_tokens: 15000,
+        stream: true,
+      }),
+      signal: controller.signal,
+    });
 
-    // Listen to external abort signal
-    if (externalSignal) {
-      externalSignal.addEventListener('abort', () => controller.abort());
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`NVIDIA stream ${res.status}: ${errText}`);
     }
 
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
     try {
-      const res = await fetch(CONFIG.nvidiaBaseUrl + '/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: 'Bearer ' + CONFIG.nvidiaApiKey,
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream',
-          Cache: 'no-cache',
-        },
-        body: JSON.stringify({
-          model: CONFIG.models.chat,
-          messages,
-          temperature,
-          max_tokens: 15000,
-          stream: true,
-        }),
-        signal: effectiveSignal,
-      });
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
 
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`NVIDIA stream ${res.status}: ${errText}`);
-      }
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
 
-      // Try Web Streams API (may not be available on all React Native versions)
-      if (res.body && typeof res.body.getReader === 'function') {
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        try {
-          while (true) {
-            if (effectiveSignal.aborted) break;
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || '';
-
-            for (const line of lines) {
-              if (line.startsWith('data: ')) {
-                const payload = line.slice(6);
-                if (payload === '[DONE]') return;
-                try {
-                  const json = JSON.parse(payload);
-                  const token = json.choices?.[0]?.delta?.content || '';
-                  if (token) onToken(token);
-                } catch (e) {}
-              }
-            }
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            const payload = line.slice(6);
+            if (payload === '[DONE]') return;
+            try {
+              const json = JSON.parse(payload);
+              const token = json.choices?.[0]?.delta?.content || '';
+              if (token) onToken(token);
+            } catch (e) {}
           }
-        } finally {
-          reader.releaseLock();
         }
-        return;
       }
-
-      // Fallback: non-streaming response, deliver tokens incrementally
-      const fullText = await res.text();
-      let answer = '';
-      try {
-        const data = JSON.parse(fullText);
-        answer = data.choices?.[0]?.message?.content || data.choices?.[0]?.delta?.content || '';
-      } catch {
-        answer = fullText;
-      }
-
-      const words = answer.split(/\s+/);
-      let accumulated = '';
-      for (const word of words) {
-        if (effectiveSignal.aborted) return;
-        accumulated = accumulated ? accumulated + ' ' + word : word;
-        onToken(word + ' ');
-        await new Promise((resolve) => setTimeout(resolve, 30));
-      }
-    } catch (err) {
-      if (effectiveSignal.aborted) return;
-      throw err;
+    } finally {
+      reader.releaseLock();
     }
   },
 
@@ -1425,7 +1387,7 @@ Answer:`;
    * Steps: Classify&Translate → Embed → Search → Deduplicate → Credibility → Rerank → Think → Answer → Stream
    */
   async ragQuery(query, options = {}) {
-    const { onProgress, onToken, stream = true, signal } = options;
+    const { onProgress, onToken, stream = true } = options;
 
     // Step 0: Classify & Translate query using translation model (lightning 30b) with thinking
     if (onProgress) onProgress('classifying', 'Analyzing query…');
@@ -1529,7 +1491,7 @@ Question: ${query}
 Answer:`;
 
       const messages = [{ role: 'user', content: systemPrompt }];
-      answer = await this.streamAnswer(messages, onToken, 0.3, signal);
+      answer = await this.streamAnswer(messages, onToken, 0.3);
     } else {
       answer = await this.generateAnswer(query, searchResults, 'auto');
     }
