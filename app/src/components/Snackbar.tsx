@@ -9,6 +9,7 @@ import Animated, {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useTheme, triggerHaptic } from '../theme/ThemeProvider';
 import { Motion } from '../motion/motion';
+import { CheckCircle, AlertCircle, Info } from 'lucide-react-native';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -39,28 +40,33 @@ export function Snackbar({
   let bgColor: string;
   let textColor: string;
   let borderColor: string;
+  let iconType: 'check' | 'alert' | 'info';
 
   switch (type) {
     case 'success':
       bgColor = 'rgba(16, 185, 129, 0.15)';
       textColor = '#10B981';
       borderColor = '#10B981';
+      iconType = 'check';
       break;
     case 'error':
       bgColor = 'rgba(239, 68, 68, 0.15)';
       textColor = '#EF4444';
       borderColor = '#EF4444';
+      iconType = 'alert';
       break;
     case 'warning':
       bgColor = 'rgba(245, 158, 11, 0.15)';
       textColor = '#F59E0B';
       borderColor = '#F59E0B';
+      iconType = 'alert';
       break;
     case 'info':
     default:
       bgColor = colors.surfaceContainer;
       textColor = colors.onSurface;
       borderColor = colors.outline;
+      iconType = 'info';
       break;
   }
 
@@ -109,6 +115,15 @@ export function Snackbar({
     <GestureHandlerRootView style={styles.container}>
       <Animated.View style={[styles.snackbar, sheetStyle, { backgroundColor: bgColor, borderColor: borderColor }]}>
         <View style={styles.content}>
+          {iconType === 'check' && (
+            <CheckCircle size={18} color={textColor} strokeWidth={2} />
+          )}
+          {iconType === 'alert' && (
+            <AlertCircle size={18} color={textColor} strokeWidth={2} />
+          )}
+          {iconType === 'info' && (
+            <Info size={18} color={textColor} strokeWidth={2} />
+          )}
           <Text style={[styles.message, { color: textColor }]}>{message}</Text>
         </View>
         {actionLabel && onAction && (
@@ -154,6 +169,9 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     marginRight: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   message: {
     fontSize: 14,

@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 
-// ⚠️ SECURITY WARNING: API key is hardcoded in client app.
+// SECURITY WARNING: API key is hardcoded in client app.
 // This is NOT secure. Any user with access to the app binary can extract this key.
 // Recommended: User provides their own key via expo-secure-store.
 // For now, using shared key as requested by user.
@@ -28,7 +28,16 @@ export const headers = () => ({
 
 export async function nimRequest(endpoint, body, options = {}) {
   const { signal, timeout = 30000 } = options;
+  if (signal?.aborted) {
+    const abortErr = new Error('Aborted');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), timeout);
 
   try {
@@ -36,7 +45,7 @@ export async function nimRequest(endpoint, body, options = {}) {
       method: 'POST',
       headers: headers(),
       body: JSON.stringify(body),
-      signal: signal || controller.signal,
+      signal: controller.signal,
     });
 
     clearTimeout(timer);
@@ -50,16 +59,20 @@ export async function nimRequest(endpoint, body, options = {}) {
   } catch (err) {
     clearTimeout(timer);
     throw err;
+  } finally {
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
-export async function generateEmbedding(text) {
+export async function generateEmbedding(text, signal) {
   const data = await nimRequest(NIM_ENDPOINTS.embeddings, {
     model: MODELS.embedding,
     input: text,
     input_type: 'query',
     truncate: 'END',
-  });
+  }, { signal });
   return data.data?.[0]?.embedding || null;
 }
 

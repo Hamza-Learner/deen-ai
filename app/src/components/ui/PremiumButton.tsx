@@ -5,7 +5,8 @@
 import React, { forwardRef, useCallback } from 'react';
 import {
   Pressable,
-  StyleProps,
+  StyleProp,
+  View,
   ViewStyle,
   StyleSheet,
 } from 'react-native';
@@ -131,7 +132,7 @@ export const PremiumButton = forwardRef<any, PremiumButtonProps>(
         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
         style={[
           styles.container,
-          fullWidth && { width: '100' },
+          fullWidth && { width: '100%' },
           sizeStyle,
           backgroundStyle,
           borderStyle,

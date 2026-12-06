@@ -6,8 +6,17 @@
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "splash": {
+      "image": "./assets/logo.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0A0A0C"
+      "backgroundColor": "#F4F6FB"
+    },
+    "adaptiveIcon": {
+      "foregroundImage": "./assets/logo.png",
+      "backgroundColor": "#F4F6FB"
+    },
+    "androidStatusBar": {
+      "backgroundColor": "#F4F6FB",
+      "barStyle": "dark-content"
     },
     "updates": {
       "fallbackToCacheTimeout": 0

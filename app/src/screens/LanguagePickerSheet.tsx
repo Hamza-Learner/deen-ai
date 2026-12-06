@@ -28,12 +28,12 @@ import { DesignTokens } from '../theme/designTokens';
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 const LANGUAGES = [
-  { code: 'en', name: 'English', native: 'English', flag: '🇺🇸', rtl: false },
-  { code: 'ur', name: 'Urdu', native: 'اردو', flag: '🇵🇰', rtl: true },
-  { code: 'hi', name: 'Hindi', native: 'हिन्दी', flag: '🇮🇳', rtl: false },
-  { code: 'gu', name: 'Gujarati', native: 'ગુજરાતી', flag: '🇮🇳', rtl: false },
-  { code: 'roman_ur', name: 'Roman Urdu', native: 'Roman Urdu', flag: '🇵🇰', rtl: false },
-  { code: 'hinglish', name: 'Hinglish', native: 'Hinglish', flag: '🇮🇳', rtl: false },
+  { code: 'en', name: 'English', native: 'English', flag: 'EN', rtl: false },
+  { code: 'ur', name: 'Urdu', native: 'اردو', flag: 'UR', rtl: true },
+  { code: 'hi', name: 'Hindi', native: 'हिन्दी', flag: 'HI', rtl: false },
+  { code: 'gu', name: 'Gujarati', native: 'ગુજરાતી', flag: 'GU', rtl: false },
+  { code: 'roman_ur', name: 'Roman Urdu', native: 'Roman Urdu', flag: 'RU', rtl: false },
+  { code: 'hinglish', name: 'Hinglish', native: 'Hinglish', flag: 'HI', rtl: false },
 ];
 
 interface LanguagePickerSheetProps {

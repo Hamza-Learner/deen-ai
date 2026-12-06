@@ -2,11 +2,11 @@
 
 buildscript {
     ext {
-        buildToolsVersion = findProperty('buildToolsVersion') ?: '36.0.0'
-        minSdkVersion = findProperty('minSdkVersion')?.toInteger() ?: 23
-        compileSdkVersion = findProperty('compileSdkVersion')?.toInteger() ?: 36
-        targetSdkVersion = findProperty('targetSdkVersion')?.toInteger() ?: 36
-        kotlinVersion = findProperty('android.kotlinVersion') ?: '1.9.22'
+        buildToolsVersion = findProperty('android.buildToolsVersion') ?: '34.0.0'
+        minSdkVersion = Integer.parseInt(findProperty('android.minSdkVersion') ?: '23')
+        compileSdkVersion = Integer.parseInt(findProperty('android.compileSdkVersion') ?: '34')
+        targetSdkVersion = Integer.parseInt(findProperty('android.targetSdkVersion') ?: '34')
+        kotlinVersion = findProperty('android.kotlinVersion') ?: '1.8.10'
 
         ndkVersion = "25.1.8937393"
     }
@@ -15,18 +15,12 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath('com.android.tools.build:gradle:7.2.1')
+        classpath('com.android.tools.build:gradle')
         classpath('com.facebook.react:react-native-gradle-plugin')
     }
 }
 
 apply plugin: "com.facebook.react.rootproject"
-
-// Set rootProject.ext properties so expo modules' safeExtGet finds them
-rootProject.ext.compileSdkVersion = ext.compileSdkVersion
-rootProject.ext.minSdkVersion = ext.minSdkVersion
-rootProject.ext.targetSdkVersion = ext.targetSdkVersion
-rootProject.ext.buildToolsVersion = ext.buildToolsVersion
 
 allprojects {
     repositories {
@@ -45,10 +39,18 @@ allprojects {
     }
 }
 
-// Fix expo-modules-core compatibility with AGP 8.x
-// Apply Android library plugin to all expo-* subprojects so android() DSL is available
-configure(subprojects.findAll { it.name != 'app' && it.name.startsWith('expo-') }) {
-    if (!plugins.hasPlugin('com.android.application') && !plugins.hasPlugin('com.android.library')) {
-        plugins.apply('com.android.library')
+gradle.projectsEvaluated {
+    allprojects { proj ->
+        def isReactNativeSvg = proj.name == 'react-native-svg'
+        proj.tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+            kotlinOptions {
+                jvmTarget = isReactNativeSvg ? "11" : "17"
+            }
+        }
+        proj.tasks.withType(JavaCompile).configureEach {
+            def target = isReactNativeSvg ? JavaVersion.VERSION_11 : JavaVersion.VERSION_17
+            sourceCompatibility = target.toString()
+            targetCompatibility = target.toString()
+        }
     }
 }

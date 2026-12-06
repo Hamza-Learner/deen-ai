@@ -19,6 +19,7 @@ import React, { createContext, useContext, useState, useEffect, useMemo, useCall
 import { Appearance, ColorSchemeName, Platform, StyleSheet } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DesignTokens, getSemanticColors, SURFACE_COLORS, FONT_FAMILIES } from './designTokens';
+import { setGlobalHapticsEnabled } from '../motion/motion';
 
 // ============================================================================
 // TYPES
@@ -64,14 +65,14 @@ interface ThemeProviderProps {
   defaultMode?: ThemeMode;
 }
 
-export function ThemeProvider({ children, defaultMode = 'dark' }: ThemeProviderProps) {
+export function ThemeProvider({ children, defaultMode = 'light' }: ThemeProviderProps) {
   const [mode, setModeState] = useState<ThemeMode>(defaultMode);
-  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('dark');
+  const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('light');
   const [dynamicColorSeed, setDynamicColorSeedState] = useState<string | undefined>(undefined);
   const [hapticsEnabled, setHapticsEnabledState] = useState(true);
   const [isInitialized, setIsInitialized] = useState(false);
 
-  const systemTheme = Appearance.getColorScheme() || 'dark';
+  const systemTheme = Appearance.getColorScheme() || 'light';
 
   const computeResolvedTheme = useCallback((themeMode: ThemeMode): 'light' | 'dark' => {
     if (themeMode === 'system') {
@@ -94,7 +95,9 @@ export function ThemeProvider({ children, defaultMode = 'dark' }: ThemeProviderP
           setDynamicColorSeedState(storedSeed);
         }
         if (storedHaptics !== null) {
-          setHapticsEnabledState(storedHaptics === 'true');
+          const enabled = storedHaptics === 'true';
+          setHapticsEnabledState(enabled);
+          setGlobalHapticsEnabled(enabled);
         }
       } catch (error) {
         console.warn('Failed to load theme from storage:', error);
@@ -112,7 +115,7 @@ export function ThemeProvider({ children, defaultMode = 'dark' }: ThemeProviderP
   useEffect(() => {
     const subscription = Appearance.addChangeListener(({ colorScheme }) => {
       if (mode === 'system') {
-        setResolvedTheme(colorScheme || 'dark');
+        setResolvedTheme(colorScheme || 'light');
       }
     });
     return () => subscription.remove();
@@ -147,6 +150,7 @@ export function ThemeProvider({ children, defaultMode = 'dark' }: ThemeProviderP
 
   const setHapticsEnabled = useCallback(async (enabled: boolean) => {
     try {
+      setGlobalHapticsEnabled(enabled);
       await AsyncStorage.setItem(HAPTICS_STORAGE_KEY, String(enabled));
       setHapticsEnabledState(enabled);
     } catch (error) {
@@ -176,10 +180,8 @@ export function ThemeProvider({ children, defaultMode = 'dark' }: ThemeProviderP
     setHapticsEnabled,
   }), [resolvedTheme, mode, colors, dynamicColorSeed, hapticsEnabled]);
 
-  if (!isInitialized) {
-    return null;
-  }
-
+  // NEVER return null - render children immediately with default light theme
+  // to prevent blank white screen on cold start or resume
   return (
     <ThemeContext.Provider value={value}>
       {children}
@@ -251,7 +253,7 @@ export function ThemedView({ children, variant = 'surface', style, ...props }: T
     : {};
 
   return (
-    <View style={[styles.base, baseStyle, variantStyles, style]} {...props}>
+    <View style={[baseStyle, variantStyles, style]} {...props}>
       {children}
     </View>
   );

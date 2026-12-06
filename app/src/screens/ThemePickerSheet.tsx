@@ -5,6 +5,7 @@
  * - Radio selection for Light/Dark/System
  * - Dynamic color seed picker
  * - Spring animations
+ * - Zero emojis, lucide vector icons, theme-aware colors
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
@@ -15,22 +16,17 @@ import Animated, {
   withSpring,
   withTiming,
   withDelay,
-  withRepeat,
-  Easing,
-  interpolate,
-  runOnJS,
-  useAnimatedGestureHandler,
 } from 'react-native-reanimated';
-import { GestureHandlerRootView, PanGestureHandler } from 'react-native-gesture-handler';
+import { X, Moon, Sun, RefreshCw } from 'lucide-react-native';
 import { useTheme, Motion, triggerHaptic } from '../theme/ThemeProvider';
 import { DesignTokens } from '../theme/designTokens';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
 const THEME_OPTIONS = [
-  { value: 'system', label: 'System', description: 'Follow device setting', icon: '📱' },
-  { value: 'dark', label: 'Dark', description: 'Always dark mode', icon: '🌙' },
-  { value: 'light', label: 'Light', description: 'Always light mode', icon: '☀️' },
+  { value: 'system', label: 'System', description: 'Follow device setting', icon: RefreshCw },
+  { value: 'dark', label: 'Dark', description: 'Always dark mode', icon: Moon },
+  { value: 'light', label: 'Light', description: 'Always light mode', icon: Sun },
 ];
 
 const COLOR_SEEDS = [
@@ -59,40 +55,19 @@ export default function ThemePickerSheet({
   onColorSeedChange, 
   onClose 
 }: ThemePickerSheetProps) {
-  const { colors, tokens, isDark } = useTheme();
+  const { colors, isDark } = useTheme();
   
+  const textColor = colors.onSurface;
+  const mutedColor = colors.onSurfaceVariant;
+  const sheetBg = colors.surfaceContainer;
+
   // Animation values
   const translateY = useSharedValue(SCREEN_HEIGHT);
   const opacity = useSharedValue(0);
-  const handleOpacity = useSharedValue(0);
-  const contentOpacity = useSharedValue(0);
-  const dragGesture = useAnimatedGestureHandler({
-    onStart: (_, ctx: any) => {
-      ctx.startY = translateY.value;
-    },
-    onActive: (event, ctx: any) => {
-      const translation = event.translationY;
-      const newY = ctx.startY + translation;
-      translateY.value = Math.max(0, Math.min(newY, SCREEN_HEIGHT));
-    },
-    onEnd: (event) => {
-      const velocity = event.velocityY;
-      const currentY = translateY.value;
-      if (velocity > 500 || currentY > SCREEN_HEIGHT * 0.5) {
-        translateY.value = withSpring(SCREEN_HEIGHT, { stiffness: 400, damping: 35 });
-        opacity.value = withTiming(0, { duration: 200 });
-        runOnJS(onClose)();
-      } else {
-        translateY.value = withSpring(0, { stiffness: 400, damping: 35 });
-      }
-    },
-  });
 
   useEffect(() => {
     translateY.value = withSpring(0, { stiffness: 400, damping: 35 });
     opacity.value = withTiming(1, { duration: 300 });
-    handleOpacity.value = withDelay(200, withTiming(1, { duration: 300 }));
-    contentOpacity.value = withDelay(300, withTiming(1, { duration: 400 }));
   }, []);
 
   const handleClose = useCallback(() => {
@@ -111,121 +86,121 @@ export default function ThemePickerSheet({
     triggerHaptic('success');
   }, [onColorSeedChange]);
 
-  // Animated styles
   const sheetStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
     opacity: opacity.value,
   }));
 
-  const handleStyle = useAnimatedStyle(() => ({
-    opacity: handleOpacity.value,
-  }));
-
-  const contentStyle = useAnimatedStyle(() => ({
-    opacity: contentOpacity.value,
-    transform: [{ translateY: interpolate(contentOpacity.value, [0, 1], [20, 0]) }],
+  const overlayStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
   }));
 
   return (
-    <GestureHandlerRootView style={styles.container}>
-      <Animated.View style={[styles.overlay, { opacity }]}>
-        <PanGestureHandler onGestureEvent={dragGesture}>
-          <Animated.View style={[styles.sheet, sheetStyle]}>
-            {/* Drag Handle */}
-            <Animated.View style={[styles.handle, handleStyle]}>
-              <Animated.View style={styles.dragIndicator} />
-            </Animated.View>
+    <View style={styles.container}>
+      <TouchableOpacity
+        style={[styles.overlay, overlayStyle]}
+        onPress={handleClose}
+        onPressIn={() => triggerHaptic('buttonPress')}
+      />
+      <Animated.View
+        style={[styles.sheet, sheetStyle]}
+      >
+        {/* Drag Handle */}
+        <View style={styles.handle}>
+          <View style={styles.dragIndicator} />
+        </View>
 
-            {/* Header */}
-            <Animated.View style={[styles.header, contentStyle]}>
-              <Animated.Text style={styles.headerTitle}>Appearance</Animated.Text>
+        {/* Header */}
+        <View style={styles.header}>
+          <Animated.Text style={[styles.headerTitle, { color: textColor }]}>Appearance</Animated.Text>
+          <TouchableOpacity
+            style={styles.closeButton}
+            onPress={handleClose}
+            onPressIn={() => triggerHaptic('buttonPress')}
+          >
+            <X size={20} color={mutedColor} strokeWidth={2} />
+          </TouchableOpacity>
+        </View>
+
+        {/* Theme Mode Section */}
+        <View style={[styles.section]}>
+          <Animated.Text style={[styles.sectionTitle, { color: textColor }]}>Theme Mode</Animated.Text>
+          <Animated.Text style={[styles.sectionDescription, { color: mutedColor }]}>
+            Choose how Deen.ai appears on your device
+          </Animated.Text>
+          
+          <View style={styles.optionsContainer}>
+            {THEME_OPTIONS.map((option) => {
+              const Icon = option.icon;
+              return (
+                <TouchableOpacity
+                  key={option.value}
+                  style={[
+                    styles.optionItem,
+                    currentMode === option.value && styles.optionItemSelected,
+                  ]}
+                  onPress={() => handleModeChange(option.value as 'light' | 'dark' | 'system')}
+                  onPressIn={() => triggerHaptic('buttonPress')}
+                >
+                  <View style={styles.optionLeft}>
+                    <Icon size={20} color={currentMode === option.value ? colors.primary : mutedColor} strokeWidth={2} />
+                    <View style={styles.optionTexts}>
+                      <Animated.Text style={[styles.optionLabel, { color: textColor }]}>{option.label}</Animated.Text>
+                      <Animated.Text style={[styles.optionDescription, { color: mutedColor }]}>{option.description}</Animated.Text>
+                    </View>
+                  </View>
+                  <Animated.View style={[
+                    styles.radioButton,
+                    currentMode === option.value && styles.radioButtonSelected,
+                  ]}>
+                    <Animated.View style={[
+                      styles.radioInner,
+                      currentMode === option.value && styles.radioInnerSelected,
+                    ]} />
+                  </Animated.View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
+        {/* Color Seed Section */}
+        <View style={[styles.section]}>
+          <Animated.Text style={[styles.sectionTitle, { color: textColor }]}>Color Theme</Animated.Text>
+          <Animated.Text style={[styles.sectionDescription, { color: mutedColor }]}>
+            Personalize your app with a custom color seed
+          </Animated.Text>
+          
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.colorSeedsContent}
+          >
+            {COLOR_SEEDS.map((seed) => (
               <TouchableOpacity
-                style={styles.closeButton}
-                onPress={handleClose}
+                key={seed.name}
+                style={[
+                  styles.colorSeedItem,
+                  dynamicColorSeed === seed.seed && styles.colorSeedCircleSelected,
+                ]}
+                onPress={() => handleColorSeedChange(seed.seed)}
                 onPressIn={() => triggerHaptic('buttonPress')}
               >
-                <Animated.Text style={styles.closeIcon}>✕</Animated.Text>
+                <Animated.View style={[
+                  styles.colorSeedCircle,
+                  { backgroundColor: seed.color },
+                  dynamicColorSeed === seed.seed && styles.colorSeedCircleSelected,
+                ]} />
+                <Animated.Text style={[
+                  styles.colorSeedLabel,
+                  dynamicColorSeed === seed.seed && styles.colorSeedLabelSelected,
+                ]}>{seed.name}</Animated.Text>
               </TouchableOpacity>
-            </Animated.View>
-
-            {/* Theme Mode Section */}
-            <Animated.View style={[styles.section, contentStyle]}>
-              <Animated.Text style={styles.sectionTitle}>Theme Mode</Animated.Text>
-              <Animated.Text style={styles.sectionDescription}>
-                Choose how Deen.ai appears on your device
-              </Animated.Text>
-              
-              <View style={styles.optionsContainer}>
-                {THEME_OPTIONS.map((option) => (
-                  <TouchableOpacity
-                    key={option.value}
-                    style={[
-                      styles.optionItem,
-                      currentMode === option.value && styles.optionItemSelected,
-                    ]}
-                    onPress={() => handleModeChange(option.value as 'light' | 'dark' | 'system')}
-                    onPressIn={() => triggerHaptic('buttonPress')}
-                  >
-                    <View style={styles.optionLeft}>
-                      <Animated.Text style={styles.optionIcon}>{option.icon}</Animated.Text>
-                      <View style={styles.optionTexts}>
-                        <Animated.Text style={styles.optionLabel}>{option.label}</Animated.Text>
-                        <Animated.Text style={styles.optionDescription}>{option.description}</Animated.Text>
-                      </View>
-                    </View>
-                    <Animated.View style={[
-                      styles.radioButton,
-                      currentMode === option.value && styles.radioButtonSelected,
-                    ]}>
-                      <Animated.View style={[
-                        styles.radioInner,
-                        currentMode === option.value && styles.radioInnerSelected,
-                      ]} />
-                    </Animated.View>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </Animated.View>
-
-            {/* Color Seed Section */}
-            <Animated.View style={[styles.section, contentStyle]}>
-              <Animated.Text style={styles.sectionTitle}>Color Theme</Animated.Text>
-              <Animated.Text style={styles.sectionDescription}>
-                Personalize your app with a custom color seed
-              </Animated.Text>
-              
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.colorSeedsContent}
-              >
-                {COLOR_SEEDS.map((seed) => (
-                  <TouchableOpacity
-                    key={seed.name}
-                    style={[
-                      styles.colorSeedItem,
-                      dynamicColorSeed === seed.seed && styles.colorSeedItemSelected,
-                    ]}
-                    onPress={() => handleColorSeedChange(seed.seed)}
-                    onPressIn={() => triggerHaptic('buttonPress')}
-                  >
-                    <Animated.View style={[
-                      styles.colorSeedCircle,
-                      { backgroundColor: seed.color },
-                      dynamicColorSeed === seed.seed && styles.colorSeedCircleSelected,
-                    ]} />
-                    <Animated.Text style={[
-                      styles.colorSeedLabel,
-                      dynamicColorSeed === seed.seed && styles.colorSeedLabelSelected,
-                    ]}>{seed.name}</Animated.Text>
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </Animated.View>
-          </Animated.View>
-        </PanGestureHandler>
+            ))}
+          </ScrollView>
+        </View>
       </Animated.View>
-    </GestureHandlerRootView>
+    </View>
   );
 }
 
@@ -248,11 +223,9 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     height: '85%',
-    backgroundColor: '#121216',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderTopWidth: 1,
-    borderTopColor: '#2A2A33',
     zIndex: 101,
     display: 'flex',
     flexDirection: 'column',
@@ -261,13 +234,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#2A2A33',
+    borderBottomColor: 'rgba(0,0,0,0.06)',
   },
   dragIndicator: {
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#64748B',
+    backgroundColor: 'rgba(0,0,0,0.12)',
   },
   header: {
     flexDirection: 'row',
@@ -276,24 +249,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#2A2A33',
+    borderBottomColor: 'rgba(0,0,0,0.06)',
   },
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#F8FAFC',
   },
   closeButton: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    backgroundColor: 'rgba(0,0,0,0.05)',
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  closeIcon: {
-    fontSize: 20,
-    color: '#F8FAFC',
   },
   section: {
     paddingHorizontal: 20,
@@ -303,13 +271,11 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#F8FAFC',
     marginBottom: 4,
   },
   sectionDescription: {
     fontSize: 13,
     fontWeight: '400',
-    color: '#64748B',
     marginBottom: 16,
   },
   optionsContainer: {
@@ -321,9 +287,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 16,
     borderRadius: 16,
-    backgroundColor: 'rgba(255,255,255,0.03)',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
   },
   optionItemSelected: {
     backgroundColor: 'rgba(16, 185, 129, 0.15)',
@@ -335,28 +299,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
-  optionIcon: {
-    fontSize: 24,
-  },
   optionTexts: {
     gap: 2,
   },
   optionLabel: {
     fontSize: 16,
     fontWeight: '500',
-    color: '#F8FAFC',
   },
   optionDescription: {
     fontSize: 13,
     fontWeight: '400',
-    color: '#64748B',
   },
   radioButton: {
     width: 24,
     height: 24,
     borderRadius: 12,
     borderWidth: 2,
-    borderColor: '#64748B',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -382,9 +340,6 @@ const styles = StyleSheet.create({
     gap: 8,
     width: 70,
   },
-  colorSeedItemSelected: {
-    // Selected styles handled by circle
-  },
   colorSeedCircle: {
     width: 48,
     height: 48,
@@ -399,7 +354,6 @@ const styles = StyleSheet.create({
   colorSeedLabel: {
     fontSize: 11,
     fontWeight: '500',
-    color: '#94A3B8',
     textAlign: 'center',
     width: 70,
   },

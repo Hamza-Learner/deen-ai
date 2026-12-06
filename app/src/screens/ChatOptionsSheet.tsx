@@ -5,6 +5,7 @@
  * - Action list with icons
  * - Spring animations
  * - Haptic feedback
+ * - Zero emojis, lucide vector icons, theme-aware colors
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
@@ -15,13 +16,9 @@ import Animated, {
   withSpring,
   withTiming,
   withDelay,
-  withRepeat,
-  Easing,
   interpolate,
-  runOnJS,
-  useAnimatedGestureHandler,
 } from 'react-native-reanimated';
-import { GestureHandlerRootView, PanGestureHandler } from 'react-native-gesture-handler';
+import { X, Copy, Edit2, RefreshCw, Bookmark, Trash2 } from 'lucide-react-native';
 import { useTheme, Motion, triggerHaptic } from '../theme/ThemeProvider';
 import { DesignTokens } from '../theme/designTokens';
 
@@ -41,6 +38,14 @@ interface ChatOptionsSheetProps {
   onClose: () => void;
 }
 
+const ICON_MAP: Record<string, any> = {
+  Copy,
+  Edit: Edit2,
+  Refresh: RefreshCw,
+  Bookmark,
+  Trash: Trash2,
+};
+
 export default function ChatOptionsSheet({ 
   message, 
   onCopy, 
@@ -50,19 +55,19 @@ export default function ChatOptionsSheet({
   onDelete, 
   onClose 
 }: ChatOptionsSheetProps) {
-  const { colors, tokens, isDark } = useTheme();
+  const { colors, isDark } = useTheme();
   
+  const textColor = colors.onSurface;
+  const mutedColor = colors.onSurfaceVariant;
+  const sheetBg = colors.surfaceContainer;
+
   // Animation values
   const translateY = useSharedValue(SCREEN_HEIGHT);
   const opacity = useSharedValue(0);
-  const handleOpacity = useSharedValue(0);
-  const contentOpacity = useSharedValue(0);
 
   useEffect(() => {
     translateY.value = withSpring(0, { stiffness: 400, damping: 35 });
     opacity.value = withTiming(1, { duration: 300 });
-    handleOpacity.value = withDelay(200, withTiming(1, { duration: 300 }));
-    contentOpacity.value = withDelay(300, withTiming(1, { duration: 400 }));
   }, []);
 
   const handleClose = useCallback(() => {
@@ -77,109 +82,89 @@ export default function ChatOptionsSheet({
     handleClose();
   }, [handleClose]);
 
-  // Animated styles
   const sheetStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
     opacity: opacity.value,
   }));
 
-  const handleStyle = useAnimatedStyle(() => ({
-    opacity: handleOpacity.value,
+  const overlayStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
   }));
 
   const contentStyle = useAnimatedStyle(() => ({
-    opacity: contentOpacity.value,
-    transform: [{ translateY: interpolate(contentOpacity.value, [0, 1], [20, 0]) }],
+    opacity: opacity.value,
+    transform: [{ translateY: interpolate(opacity.value, [0, 1], [20, 0]) }],
   }));
 
-  const dragGesture = useAnimatedGestureHandler({
-    onStart: (_, ctx: any) => {
-      ctx.startY = translateY.value;
-    },
-    onActive: (event, ctx: any) => {
-      const translation = event.translationY;
-      const newY = ctx.startY + translation;
-      translateY.value = Math.max(0, Math.min(newY, SCREEN_HEIGHT));
-    },
-    onEnd: (event) => {
-      const velocity = event.velocityY;
-      const currentY = translateY.value;
-      if (velocity > 500 || currentY > SCREEN_HEIGHT * 0.5) {
-        translateY.value = withSpring(SCREEN_HEIGHT, { stiffness: 400, damping: 35 });
-        opacity.value = withTiming(0, { duration: 200 });
-        runOnJS(onClose)();
-      } else {
-        translateY.value = withSpring(0, { stiffness: 400, damping: 35 });
-      }
-    },
-  });
-
   const ACTIONS = [
-    { id: 'copy', icon: '📋', label: 'Copy', action: onCopy },
-    { id: 'edit', icon: '✏️', label: 'Edit & Resend', action: onEdit, show: message.sender === 'user' },
-    { id: 'retry', icon: '🔄', label: 'Retry', action: onRetry, show: message.sender === 'bot' },
-    { id: 'bookmark', icon: '🔖', label: 'Bookmark', action: onBookmark },
-    { id: 'delete', icon: '🗑️', label: 'Delete', action: onDelete, destructive: true },
-  ].filter(a => a.show !== false);
+    { id: 'copy', icon: Copy, label: 'Copy', action: onCopy },
+    { id: 'edit', icon: Edit2, label: 'Edit & Resend', action: onEdit, show: message.sender === 'user' },
+    { id: 'retry', icon: RefreshCw, label: 'Retry', action: onRetry, show: message.sender === 'bot' },
+    { id: 'bookmark', icon: Bookmark, label: 'Bookmark', action: onBookmark },
+    { id: 'delete', icon: Trash2, label: 'Delete', action: onDelete, destructive: true },
+  ].filter((a) => a.show !== false);
 
   return (
-    <GestureHandlerRootView style={styles.container}>
-      <Animated.View style={[styles.overlay, { opacity }]}>
-        <PanGestureHandler onGestureEvent={dragGesture}>
-          <Animated.View style={[styles.sheet, sheetStyle]}>
-            {/* Drag Handle */}
-            <Animated.View style={[styles.handle, handleStyle]}>
-              <Animated.View style={styles.dragIndicator} />
-            </Animated.View>
+    <View style={styles.container}>
+      <TouchableOpacity
+        style={[styles.overlay, overlayStyle]}
+        onPress={handleClose}
+        onPressIn={() => triggerHaptic('buttonPress')}
+      />
+      <Animated.View
+        style={[styles.sheet, sheetStyle]}
+      >
+        {/* Drag Handle */}
+        <View style={styles.handle}>
+          <View style={styles.dragIndicator} />
+        </View>
 
-            {/* Header */}
-            <Animated.View style={[styles.header, contentStyle]}>
-              <Animated.Text style={styles.headerTitle}>Message Options</Animated.Text>
+        {/* Header */}
+        <View style={[styles.header, contentStyle]}>
+          <Animated.Text style={[styles.headerTitle, { color: textColor }]}>Message Options</Animated.Text>
+          <TouchableOpacity
+            style={styles.closeButton}
+            onPress={handleClose}
+            onPressIn={() => triggerHaptic('buttonPress')}
+          >
+            <X size={20} color={mutedColor} strokeWidth={2} />
+          </TouchableOpacity>
+        </View>
+
+        {/* Message Preview */}
+        <View style={[styles.messagePreview, contentStyle]}>
+          <View style={styles.messagePreviewBubble}>
+            <Text style={[styles.messagePreviewText, { color: textColor }]}>{message.text.slice(0, 100)}...</Text>
+          </View>
+          <View style={styles.messagePreviewMeta}>
+            <Text style={[styles.messagePreviewSender, { color: mutedColor }]}>
+              {message.sender === 'user' ? 'You' : 'Deen.ai'}
+            </Text>
+          </View>
+        </View>
+
+        {/* Actions */}
+        <View style={[styles.actionsList, contentStyle]}>
+          {ACTIONS.map((action) => {
+            const Icon = action.icon;
+            return (
               <TouchableOpacity
-                style={styles.closeButton}
-                onPress={handleClose}
+                key={action.id}
+                style={[
+                  styles.actionItem,
+                  action.destructive && styles.actionItemDestructive,
+                ]}
+                onPress={() => handleAction(action.action)}
                 onPressIn={() => triggerHaptic('buttonPress')}
               >
-                <Animated.Text style={styles.closeIcon}>✕</Animated.Text>
+                <Icon size={18} color={action.destructive ? '#EF4444' : colors.primary} strokeWidth={2} />
+                <Text style={[styles.actionLabel, { color: action.destructive ? '#EF4444' : textColor }]}>{action.label}</Text>
               </TouchableOpacity>
-            </Animated.View>
-
-            {/* Message Preview */}
-            <Animated.View style={[styles.messagePreview, contentStyle]}>
-              <View style={styles.messagePreviewBubble}>
-                <Text style={styles.messagePreviewText}>{message.text.slice(0, 100)}...</Text>
-              </View>
-              <View style={styles.messagePreviewMeta}>
-                <Text style={styles.messagePreviewSender}>
-                  {message.sender === 'user' ? 'You' : 'Deen.ai'}
-                </Text>
-              </View>
-            </Animated.View>
-
-            {/* Actions */}
-            <Animated.View style={[styles.actionsList, contentStyle]}>
-              {ACTIONS.map((action) => (
-                <TouchableOpacity
-                  key={action.id}
-                  style={[
-                    styles.actionItem,
-                    action.destructive && styles.actionItemDestructive,
-                  ]}
-                  onPress={() => handleAction(action.action)}
-                  onPressIn={() => triggerHaptic('buttonPress')}
-                >
-                  <Animated.Text style={styles.actionIcon}>{action.icon}</Animated.Text>
-                  <Animated.Text style={[
-                    styles.actionLabel,
-                    action.destructive && styles.actionLabelDestructive,
-                  ]}>{action.label}</Animated.Text>
-                </TouchableOpacity>
-              ))}
-            </Animated.View>
-          </Animated.View>
-        </PanGestureHandler>
+            );
+          })}
+        </View>
       </Animated.View>
-    </GestureHandlerRootView>
+    </View>
   );
 }
 
@@ -201,13 +186,11 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    height: '50%',
-    maxHeight: 400,
-    backgroundColor: '#121216',
+    height: '70%',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderTopWidth: 1,
-    borderTopColor: '#2A2A33',
+    borderTopColor: 'rgba(0,0,0,0.06)',
     zIndex: 101,
     display: 'flex',
     flexDirection: 'column',
@@ -216,13 +199,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#2A2A33',
+    borderBottomColor: 'rgba(0,0,0,0.06)',
   },
   dragIndicator: {
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#64748B',
+    backgroundColor: 'rgba(0,0,0,0.12)',
   },
   header: {
     flexDirection: 'row',
@@ -231,78 +214,65 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#2A2A33',
+    borderBottomColor: 'rgba(0,0,0,0.06)',
   },
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#F8FAFC',
   },
   closeButton: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    backgroundColor: 'rgba(0,0,0,0.05)',
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  closeIcon: {
-    fontSize: 20,
-    color: '#F8FAFC',
   },
   messagePreview: {
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#2A2A33',
+    borderBottomColor: 'rgba(0,0,0,0.06)',
   },
   messagePreviewBubble: {
-    padding: 12,
-    backgroundColor: 'rgba(255,255,255,0.03)',
-    borderRadius: 12,
+    backgroundColor: 'rgba(0,0,0,0.03)',
+    borderRadius: 16,
+    padding: 14,
     marginBottom: 8,
   },
   messagePreviewText: {
     fontSize: 14,
-    fontWeight: '400',
-    color: '#F8FAFC',
+    lineHeight: 20,
   },
   messagePreviewMeta: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginTop: 8,
   },
   messagePreviewSender: {
     fontSize: 12,
-    fontWeight: '500',
-    color: '#10B981',
+    fontWeight: '600',
   },
   actionsList: {
-    flex: 1,
-    paddingHorizontal: 20,
-    paddingTop: 16,
+    padding: 16,
   },
   actionItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 16,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#2A2A33',
+    gap: 12,
+    padding: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.06)',
+    marginBottom: 8,
   },
   actionItemDestructive: {
-    // Destructive styles
-  },
-  actionIcon: {
-    fontSize: 22,
+    borderColor: 'rgba(239, 68, 68, 0.3)',
   },
   actionLabel: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '500',
-    color: '#F8FAFC',
-  },
-  actionLabelDestructive: {
-    color: '#EF4444',
+    flex: 1,
   },
 });
-

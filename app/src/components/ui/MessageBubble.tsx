@@ -53,7 +53,7 @@ export function MessageBubble({
   style,
 }: MessageBubbleProps) {
   const { colors } = useTheme();
-  const borderRadius = useBorderRadius('lg2');
+  const borderRadius = useBorderRadius('card');
   const isUrduRTL = language === 'urdu_script';
   const isBot = sender === 'bot';
 
@@ -78,9 +78,8 @@ export function MessageBubble({
   const textColor = isBot ? colors.onSurface : '#FFFFFF';
   const alignSelf = isBot ? 'flex-start' : 'flex-end';
 
-  const markdownStyle = {
-    container: { flex: 1 },
-    text: {
+  const markdownStyle = StyleSheet.create({
+    body: {
       fontSize: 16,
       lineHeight: 24,
       color: textColor,
@@ -90,21 +89,23 @@ export function MessageBubble({
     heading1: { fontSize: 24, fontWeight: '700', marginVertical: 12, color: textColor },
     heading2: { fontSize: 20, fontWeight: '600', marginVertical: 10, color: textColor },
     heading3: { fontSize: 18, fontWeight: '600', marginVertical: 8, color: textColor },
-    bold: { fontWeight: '700' },
-    italic: { fontStyle: 'italic' },
-    list: { marginVertical: 6, marginLeft: 20 },
-    listItem: { marginBottom: 4 },
+    strong: { fontWeight: '700' },
+    em: { fontStyle: 'italic' },
+    bullet_list: { marginVertical: 6, marginLeft: 20 },
+    ordered_list: { marginVertical: 6, marginLeft: 20 },
+    list_item: { marginBottom: 4 },
     blockquote: {
       borderLeftWidth: 3,
       borderLeftColor: colors.primary,
       paddingLeft: 12,
       marginVertical: 8,
       color: colors.onSurfaceVariant,
+      backgroundColor: 'transparent',
     },
     table: { borderWidth: 1, borderColor: colors.outline, borderRadius: 12, overflow: 'hidden' },
-    tableRow: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.outlineVariant },
-    tableCell: { padding: 8, flex: 1 },
-    code: {
+    tr: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.outlineVariant },
+    td: { padding: 8, flex: 1 },
+    code_inline: {
       backgroundColor: 'rgba(16, 185, 129, 0.1)',
       borderRadius: 6,
       paddingHorizontal: 6,
@@ -113,7 +114,7 @@ export function MessageBubble({
       fontSize: 13,
       color: colors.primary,
     },
-  };
+  });
 
   return (
     <View style={[styles.wrapper, { alignSelf, marginHorizontal: 12, marginTop: 4 }, style]}>
@@ -126,22 +127,7 @@ export function MessageBubble({
         )}
         <View style={styles.messageContent}>
           {text.trim() ? (
-            <MarkdownDisplay
-              style={markdownStyle.container}
-              textStyle={markdownStyle.text}
-              heading1Style={markdownStyle.heading1}
-              heading2Style={markdownStyle.heading2}
-              heading3Style={markdownStyle.heading3}
-              boldStyle={markdownStyle.bold}
-              italicStyle={markdownStyle.italic}
-              listStyle={markdownStyle.list}
-              listItemStyle={markdownStyle.listItem}
-              blockquoteStyle={markdownStyle.blockquote}
-              tableStyle={markdownStyle.table}
-              tableRowStyle={markdownStyle.tableRow}
-              tableCellStyle={markdownStyle.tableCell}
-              codeStyle={markdownStyle.code}
-            >
+            <MarkdownDisplay style={markdownStyle}>
               {text}
             </MarkdownDisplay>
           ) : (

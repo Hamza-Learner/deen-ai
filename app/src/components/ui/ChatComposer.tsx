@@ -53,38 +53,41 @@ export function ChatComposer({ value, onChangeText, onSubmit, onAttach, disabled
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.keyboardAvoider}>
       <View style={styles.container}>
-        <View style={[styles.composer, { borderColor: disabled ? colors.outlineVariant : colors.border, backgroundColor: colors.surfaceElevated }]}>
-          {onAttach && (
-            <TouchableOpacity style={styles.attachButton} onPress={onAttach} disabled={disabled} activeOpacity={0.6}>
-              <Paperclip size={18} color={disabled ? '#64748B' : colors.onSurfaceVariant} strokeWidth={2} />
-            </TouchableOpacity>
-          )}
-          <TextInput
-            style={[styles.input, { color: colors.onSurface, placeholderTextColor: colors.onSurfaceMuted }]}
-            value={value}
-            onChangeText={onChangeText}
-            onSubmitEditing={handleSend}
-            editable={!disabled}
-            placeholder={placeholder}
-            placeholderTextColor={disabled ? '#64748B' : colors.onSurfaceMuted}
-            multiline
-            numberOfLines={disabled ? 1 : 4}
-            maxHeight={120}
-            autoCapitalize="none"
-            autoCorrect={false}
-            spellCheck={false}
-          />
-          <TouchableOpacity
-            style={[styles.sendButton, { backgroundColor: disabled || !value.trim() ? '#64748B' : colors.primary }, animatedStyle]}
-            onPress={handleSend}
-            onPressIn={handlePressIn}
-            onPressOut={handlePressOut}
-            disabled={disabled || !value.trim()}
-            activeOpacity={0.8}
-          >
-            <Send size={18} color="#FFFFFF" strokeWidth={2.5} />
-          </TouchableOpacity>
-        </View>
+        <Animated.View style={[styles.animatedWrapper, animatedStyle]}>
+          <View style={[styles.composer, { borderColor: disabled ? colors.outlineVariant : colors.outlineVariant, backgroundColor: colors.surfaceContainerHigh }]}>
+            {onAttach && (
+              <TouchableOpacity style={styles.attachButton} onPress={onAttach} disabled={disabled} activeOpacity={0.6}>
+                <Paperclip size={18} color={disabled ? '#64748B' : colors.onSurfaceVariant} strokeWidth={2} />
+              </TouchableOpacity>
+            )}
+            <TextInput
+              style={[styles.input, { color: colors.onSurface }]}
+              value={value}
+              onChangeText={onChangeText}
+              onSubmitEditing={handleSend}
+              editable={!disabled}
+              placeholder={placeholder}
+              placeholderTextColor={disabled ? '#64748B' : colors.onSurfaceVariant}
+              multiline
+              numberOfLines={disabled ? 1 : 4}
+              autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
+            />
+            <Animated.View style={[styles.sendButtonContainer, animatedStyle]}>
+              <TouchableOpacity
+                style={[styles.sendButton, { backgroundColor: disabled || !value.trim() ? '#64748B' : colors.primary }]}
+                onPress={handleSend}
+                onPressIn={handlePressIn}
+                onPressOut={handlePressOut}
+                disabled={disabled || !value.trim()}
+                activeOpacity={0.8}
+              >
+                <Send size={18} color="#FFFFFF" strokeWidth={2.5} />
+              </TouchableOpacity>
+            </Animated.View>
+          </View>
+        </Animated.View>
       </View>
     </KeyboardAvoidingView>
   );
@@ -93,6 +96,7 @@ export function ChatComposer({ value, onChangeText, onSubmit, onAttach, disabled
 const styles = StyleSheet.create({
   keyboardAvoider: { flex: 0 },
   container: { width: '100%', paddingHorizontal: 16, paddingVertical: 10, backgroundColor: 'transparent' },
+  animatedWrapper: {},
   composer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -103,11 +107,13 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     backgroundColor: '#18181F',
   },
+  sendButtonContainer: {},
   attachButton: { width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.05)', alignItems: 'center', justifyContent: 'center' },
   input: {
     flex: 1,
     fontSize: 16,
     lineHeight: 22,
+    maxHeight: 120,
     paddingVertical: 10,
     paddingHorizontal: 4,
     textAlignVertical: 'center',

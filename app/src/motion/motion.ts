@@ -29,7 +29,8 @@ import {
   cancelAnimation,
   Easing,
 } from 'react-native-reanimated';
-import { Platform, Vibration } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { Vibration } from 'react-native';
 
 // ============================================================================
 // MOTION SCHEMES & SPRING TOKENS
@@ -162,42 +163,67 @@ export const HAPTIC_MAP: Record<HapticEvent, { type: 'light' | 'medium' | 'heavy
   longPress: { type: 'medium', springType: 'spatial', springSpeed: 'fast' },
 };
 
+let globalHapticsEnabled = true;
+let lastTypeTickAt = 0;
+let lastStreamTickAt = 0;
+
+export function setGlobalHapticsEnabled(enabled: boolean): void {
+  globalHapticsEnabled = enabled;
+}
+
 /**
- * Trigger haptic feedback with corresponding spring animation
+ * Trigger soft Light Impact tactile haptic feedback (Gboard-style).
  */
 export function triggerHaptic(event: HapticEvent): void {
+  if (!globalHapticsEnabled) return;
   const config = HAPTIC_MAP[event];
-  
-  // Trigger platform haptic
-  switch (config.type) {
-    case 'light':
-      Vibration.vibrate(10);
-      break;
-    case 'medium':
-      Vibration.vibrate(20);
-      break;
-    case 'heavy':
-      Vibration.vibrate(30);
-      break;
-    case 'success':
-      if (Platform.OS === 'ios') {
-        // iOS success haptic
-        Vibration.vibrate([10, 50, 10]);
-      } else {
-        Vibration.vibrate(20);
-      }
-      break;
-    case 'error':
-      if (Platform.OS === 'ios') {
-        Vibration.vibrate([30, 20, 30]);
-      } else {
-        Vibration.vibrate(50);
-      }
-      break;
-    case 'warning':
-      Vibration.vibrate([20, 10, 20]);
-      break;
+
+  try {
+    switch (config.type) {
+      case 'light':
+      case 'medium':
+      case 'heavy':
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        break;
+      case 'success':
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        break;
+      case 'error':
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+        break;
+      case 'warning':
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+        break;
+    }
+  } catch {
+    // Ignore unsupported haptic calls
   }
+}
+
+/**
+ * Soft Google Keyboard-style Light Impact Haptic while typing (throttled ~32ms)
+ */
+export function triggerTypeHaptic(): void {
+  if (!globalHapticsEnabled) return;
+  const now = Date.now();
+  if (now - lastTypeTickAt < 32) return;
+  lastTypeTickAt = now;
+  try {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  } catch {}
+}
+
+/**
+ * Soft Light Impact Haptic on streaming word boundaries (throttled ~48ms)
+ */
+export function triggerStreamWordHaptic(): void {
+  if (!globalHapticsEnabled) return;
+  const now = Date.now();
+  if (now - lastStreamTickAt < 48) return;
+  lastStreamTickAt = now;
+  try {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  } catch {}
 }
 
 // ============================================================================

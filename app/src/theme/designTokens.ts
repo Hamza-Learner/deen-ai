@@ -180,23 +180,23 @@ export function getSemanticColors(isDark: boolean) {
 
 export const FONT_FAMILIES = {
   latin: {
-    regular: 'Inter',
-    medium: 'Inter',
-    semiBold: 'Inter',
-    bold: 'Inter',
-    display: 'Inter',
+    regular: 'Inter-Regular',
+    medium: 'Inter-Medium',
+    semiBold: 'Inter-SemiBold',
+    bold: 'Inter-Bold',
+    display: 'Inter-Bold',
   },
   urdu: {
-    regular: 'Noto Nastaliq Urdu',
-    medium: 'Noto Nastaliq Urdu',
-    semiBold: 'Noto Nastaliq Urdu',
-    bold: 'Noto Nastaliq Urdu',
+    regular: 'NotoNastaliqUrdu-Regular',
+    medium: 'NotoNastaliqUrdu-Regular',
+    semiBold: 'NotoNastaliqUrdu-Regular',
+    bold: 'NotoNastaliqUrdu-Bold',
   },
   arabic: {
-    regular: 'Amiri',
-    medium: 'Amiri',
-    semiBold: 'Amiri',
-    bold: 'Amiri',
+    regular: 'Amiri-Regular',
+    medium: 'Amiri-Regular',
+    semiBold: 'Amiri-Regular',
+    bold: 'Amiri-Bold',
   },
   mono: {
     regular: 'monospace',
@@ -250,10 +250,13 @@ export function getTypeStyle(styleKey: keyof typeof TYPE_SCALE, language: 'latin
   const style = emphasized && emphasizedStyle ? emphasizedStyle : baseStyle;
   const fontFamily = getFontFamily(language, style.fontWeight as 'regular' | 'medium' | 'semiBold' | 'bold');
 
+  // CRITICAL ANDROID RULE: Remove fontWeight when using custom TTF fonts
+  // On Android, setting fontWeight alongside custom fontFamily causes fallback to system font
+  const isCustomFont = language !== 'latin';
   return {
     ...style,
     fontFamily,
-    fontWeight: style.fontWeight as 'normal' | 'bold' | '100' | '200' | '300' | '400' | '500' | '600' | '700' | '800' | '900',
+    ...(isCustomFont ? {} : { fontWeight: style.fontWeight as 'normal' | 'bold' | '100' | '200' | '300' | '400' | '500' | '600' | '700' | '800' | '900' }),
   };
 }
 

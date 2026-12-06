@@ -1,5 +1,0 @@
-gradle.projectsLoaded {
-    System.setProperty("os.name", "Linux")
-    System.setProperty("os.version", "5.10.0")
-    System.setProperty("os.arch", "aarch64")
-}

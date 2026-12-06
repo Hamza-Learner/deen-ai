@@ -1,52 +1,41 @@
 /**
  * Deen.ai - Main App Entry Point
- * 
- * Material 3 Expressive + React Native + Expo + TypeScript
- * Features:
- * - 3 Theme modes (Light, Dark, System)
- * - 4 Bottom Tab Navigation
- * - Modal/Sheet Navigation
- * - Material 3 Expressive Motion
- * - Dynamic Color Support
+ * Flagship Edition - 3 Tab Floating Frosted Pill Dock
  */
 
-import React, { useEffect, useState } from 'react';
-import { StatusBar, Platform, Dimensions } from 'react-native';
+import React, { useEffect, useState, useCallback } from 'react';
+import { StatusBar, Platform, Dimensions, AppState } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createStackNavigator } from '@react-navigation/stack';
 import { Appearance } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Animated, { useSharedValue, withSpring, Easing } from 'react-native-reanimated';
+import Animated, { useSharedValue, withSpring, Easing, useAnimatedStyle } from 'react-native-reanimated';
+import { Home, MessageSquare, Settings } from 'lucide-react-native';
 
 import { ThemeProvider, useTheme, ThemeMode } from './src/theme/ThemeProvider';
 import { Motion, triggerHaptic } from './src/motion/motion';
 import { DesignTokens } from './src/theme/designTokens';
+import { CrashBoundary } from './src/components/LiveInspector';
 
 // ============================================================================
 // SCREEN IMPORTS
 // ============================================================================
 
-// Primary Screens (Bottom Tabs)
+// Primary Screens (Bottom Tabs - 3 tabs only)
 import DashboardScreen from './src/screens/DashboardScreen';
 import ChatScreen from './src/screens/ChatScreen';
-import LibraryScreen from './src/screens/LibraryScreen';
+import SettingsScreen from './src/screens/SettingsScreen';
 
 // Modal/Sheet Screens
 import SplashScreen from './src/screens/SplashScreen';
-import OnboardingScreen from './src/screens/OnboardingScreen';
 import DatabaseSetupScreen from './src/screens/DatabaseSetupScreen';
 import SourceDetailSheet from './src/screens/SourceDetailSheet';
 import LanguagePickerSheet from './src/screens/LanguagePickerSheet';
 import ThemePickerSheet from './src/screens/ThemePickerSheet';
 import ChatOptionsSheet from './src/screens/ChatOptionsSheet';
 import { databaseDownloadService } from './src/services/databaseDownloadService';
-
-// Full-Screen Screens
-import SearchScreen from './src/screens/SearchScreen';
-import BookmarksScreen from './src/screens/BookmarksScreen';
-import SettingsScreen from './src/screens/SettingsScreen';
-import HistoryScreen from './src/screens/HistoryScreen';
+import { dbService } from './src/services/databaseService';
 
 // ============================================================================
 // SHEET WRAPPER COMPONENTS
@@ -62,7 +51,8 @@ function SourceDetailScreen({ route, navigation }: {
   route: SourceDetailRoute;
   navigation: SourceDetailNav;
 }) {
-  const { source, onClose } = route.params;
+  const params = route.params || {} as { source: any; onClose: () => void };
+  const { source, onClose } = params;
   const handleClose = onClose || (() => navigation.goBack());
   return <SourceDetailSheet source={source} onClose={handleClose} />;
 }
@@ -74,7 +64,8 @@ function LanguagePickerScreen({ route, navigation }: {
   route: LanguageRoute;
   navigation: LanguageNav;
 }) {
-  const { selectedLanguage, onSelect, onClose } = route.params;
+  const params = route.params || {} as { selectedLanguage: string; onSelect: (lang: string) => void; onClose: () => void };
+  const { selectedLanguage, onSelect, onClose } = params;
   const handleClose = onClose || (() => navigation.goBack());
   return <LanguagePickerSheet selectedLanguage={selectedLanguage} onSelect={onSelect} onClose={handleClose} />;
 }
@@ -86,7 +77,8 @@ function ThemePickerScreen({ route, navigation }: {
   route: ThemeRoute;
   navigation: ThemeNav;
 }) {
-  const { currentMode, onModeChange, dynamicColorSeed, onColorSeedChange, onClose } = route.params as { currentMode: 'light' | 'dark' | 'system'; onModeChange: (mode: 'light' | 'dark' | 'system') => void; dynamicColorSeed?: string; onColorSeedChange: (seed?: string) => void; onClose: () => void };
+  const params = route.params || {} as { currentMode: 'light' | 'dark' | 'system'; onModeChange: (mode: 'light' | 'dark' | 'system') => void; dynamicColorSeed?: string; onColorSeedChange: (seed?: string) => void; onClose: () => void };
+  const { currentMode, onModeChange, dynamicColorSeed, onColorSeedChange, onClose } = params;
   const handleClose = onClose || (() => navigation.goBack());
   return <ThemePickerSheet currentMode={currentMode} onModeChange={onModeChange} dynamicColorSeed={dynamicColorSeed} onColorSeedChange={onColorSeedChange} onClose={handleClose} />;
 }
@@ -100,7 +92,8 @@ function ChatOptionsScreen({ route, navigation }: {
   route: ChatOptionsRoute;
   navigation: ChatOptionsNav;
 }) {
-  const { message, onCopy, onEdit, onRetry, onBookmark, onDelete, onClose } = route.params as { message: ChatOptionsMessage; onCopy: () => void; onEdit: () => void; onRetry: () => void; onBookmark: () => void; onDelete: () => void; onClose: () => void };
+  const params = route.params || {} as { message: ChatOptionsMessage; onCopy: () => void; onEdit: () => void; onRetry: () => void; onBookmark: () => void; onDelete: () => void; onClose: () => void };
+  const { message, onCopy, onEdit, onRetry, onBookmark, onDelete, onClose } = params;
   const handleClose = onClose || (() => navigation.goBack());
   return <ChatOptionsSheet message={message} onCopy={onCopy} onEdit={onEdit} onRetry={onRetry} onBookmark={onBookmark} onDelete={onDelete} onClose={handleClose} />;
 }
@@ -112,21 +105,20 @@ function ChatOptionsScreen({ route, navigation }: {
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
 
-// Tab Bar Icons with Motion
+// Tab Bar Icons with Motion - using Animated.View for scale (not size * scale.value)
 function TabIcon({ 
   icon, 
   focused, 
   color, 
   size = 24 
 }: { 
-  icon: string; 
+  icon: React.ReactNode; 
   focused: boolean; 
   color: string; 
   size?: number; 
 }) {
-  const { tokens } = useTheme();
   const scale = useSharedValue(focused ? 1.15 : 1);
-  
+   
   useEffect(() => {
     scale.value = withSpring(focused ? 1.15 : 1, { 
       stiffness: 500, 
@@ -134,29 +126,46 @@ function TabIcon({
       mass: 1 
     });
   }, [focused]);
-  
+   
+  const iconStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+   
   return (
-    <Animated.Text
-      style={{
-        fontSize: size * scale.value,
-        color,
-        transform: [{ scale: scale.value }],
-      }}
-    >
-      {icon}
-    </Animated.Text>
+    <Animated.View style={[iconStyle]}>
+      {React.cloneElement(icon as React.ReactElement, { size, color, strokeWidth: 2 })}
+    </Animated.View>
   );
 }
 
 // ============================================================================
-// TAB NAVIGATOR
+// TAB NAVIGATOR (3-tab Floating Frosted Pill Dock)
 // ============================================================================
 
 function TabNavigator() {
-  const { colors, tokens, isDark } = useTheme();
-  
+  const { colors, isDark } = useTheme();
+
+  const pillTabBarStyle: any = {
+    position: 'absolute',
+    bottom: 16,
+    left: 20,
+    right: 20,
+    height: 60,
+    borderRadius: 30,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.08)',
+    backgroundColor: isDark ? 'rgba(15,17,26,0.90)' : 'rgba(255,255,255,0.92)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
+    ...DesignTokens.ELEVATION_SEMANTIC.navBar,
+  };
+
   return (
     <Tab.Navigator
+      detachInactiveScreens={false}
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: colors.primary,
@@ -166,13 +175,7 @@ function TabNavigator() {
           fontWeight: '600',
           fontFamily: DesignTokens.FONT_FAMILIES.latin.medium,
         },
-        tabBarStyle: {
-          backgroundColor: colors.surfaceContainer,
-          borderTopWidth: 0,
-          height: 76,
-          paddingBottom: Platform.OS === 'ios' ? 8 : 0,
-          ...DesignTokens.ELEVATION_SEMANTIC.navBar,
-        },
+        tabBarStyle: pillTabBarStyle,
       }}
     >
       <Tab.Screen
@@ -181,7 +184,7 @@ function TabNavigator() {
         options={{
           tabBarLabel: 'Home',
           tabBarIcon: ({ focused, color, size }) => (
-            <TabIcon icon="🏠" focused={focused} color={color} size={size} />
+            <TabIcon icon={<Home />} focused={focused} color={color} size={size} />
           ),
         }}
       />
@@ -191,17 +194,18 @@ function TabNavigator() {
         options={{
           tabBarLabel: 'Chat',
           tabBarIcon: ({ focused, color, size }) => (
-            <TabIcon icon="💬" focused={focused} color={color} size={size} />
+            <TabIcon icon={<MessageSquare />} focused={focused} color={color} size={size} />
           ),
+          tabBarStyle: { display: 'none' },
         }}
       />
       <Tab.Screen
-        name="Library"
-        component={LibraryScreen}
+        name="Settings"
+        component={SettingsScreen}
         options={{
-          tabBarLabel: 'Library',
+          tabBarLabel: 'Settings',
           tabBarIcon: ({ focused, color, size }) => (
-            <TabIcon icon="📚" focused={focused} color={color} size={size} />
+            <TabIcon icon={<Settings />} focused={focused} color={color} size={size} />
           ),
         }}
       />
@@ -214,7 +218,7 @@ function TabNavigator() {
 // ============================================================================
 
 function RootStack() {
-  const { colors, tokens } = useTheme();
+  const { colors } = useTheme();
   
   return (
     <Stack.Navigator
@@ -233,6 +237,7 @@ function RootStack() {
     >
       {/* Root Tabs */}
       <Stack.Screen name="Root" component={TabNavigator} />
+      <Stack.Screen name="DatabaseSetup" component={DatabaseSetupScreen} />
       
       {/* Modal Sheets */}
       <Stack.Screen 
@@ -273,10 +278,7 @@ function RootStack() {
       />
       
       {/* Full-Screen Screens */}
-      <Stack.Screen name="Search" component={SearchScreen} />
-      <Stack.Screen name="Bookmarks" component={BookmarksScreen} />
       <Stack.Screen name="Settings" component={SettingsScreen} />
-      <Stack.Screen name="History" component={HistoryScreen} />
     </Stack.Navigator>
   );
 }
@@ -286,79 +288,95 @@ function RootStack() {
 // ============================================================================
 
 function AppContent() {
-  const { isDark, colors, tokens } = useTheme();
-  const [isReady, setIsReady] = useState(false);
+  const { isDark, colors } = useTheme();
   const [showSplash, setShowSplash] = useState(true);
-  const [showOnboarding, setShowOnboarding] = useState(false);
   const [dbReady, setDbReady] = useState(false);
+  const [dbChecked, setDbChecked] = useState(false);
 
-  // Initialize app
+  // Check if local database is already downloaded while splash plays
   useEffect(() => {
-    const init = async () => {
+    let mounted = true;
+    (async () => {
       try {
-        // Check if onboarding completed
-        const onboardingDone = await AsyncStorage.getItem('@deen_ai_onboarding_done');
-        if (!onboardingDone) {
-          setShowOnboarding(true);
+        const ready = await databaseDownloadService.isDatabaseReady();
+        if (mounted) {
+          setDbReady(Boolean(ready));
+          setDbChecked(true);
         }
-        
-        // Check database
-        const isDbReady = await databaseDownloadService.isDatabaseReady();
-        setDbReady(isDbReady);
-        
-        // Simulate splash duration
-        await new Promise(resolve => setTimeout(resolve, 2000));
-        setShowSplash(false);
-        setIsReady(true);
-      } catch (error) {
-        console.error('Init error:', error);
-        setShowSplash(false);
-        setIsReady(true);
+      } catch {
+        if (mounted) {
+          setDbReady(false);
+          setDbChecked(true);
+        }
       }
+    })();
+    return () => {
+      mounted = false;
     };
-    init();
   }, []);
+
+  const handleSplashComplete = useCallback(async () => {
+    if (!dbChecked) {
+      try {
+        const ready = await databaseDownloadService.isDatabaseReady();
+        setDbReady(Boolean(ready));
+      } catch {
+        setDbReady(false);
+      }
+      setDbChecked(true);
+    }
+    setShowSplash(false);
+  }, [dbChecked]);
+
+  // AppState listener - do NOT reset showSplash or dbReady on resume
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        StatusBar.setBarStyle(isDark ? 'light-content' : 'dark-content');
+        if (Platform.OS === 'android') {
+          StatusBar.setBackgroundColor(colors.surface);
+        }
+      }
+    });
+    return () => subscription.remove();
+  }, [isDark, colors.surface]);
 
   // Status bar
   useEffect(() => {
     StatusBar.setBarStyle(isDark ? 'light-content' : 'dark-content');
-    StatusBar.setBackgroundColor(colors.surface);
+    if (Platform.OS === 'android') {
+      StatusBar.setBackgroundColor(colors.surface);
+    }
   }, [isDark, colors.surface]);
 
-  if (!isReady) {
-    return null;
-  }
-
+  // NEVER return null - always render SplashScreen or Surface view to prevent white screen
   if (showSplash) {
-    return <SplashScreen onComplete={() => setShowSplash(false)} />;
-  }
-
-  if (showOnboarding) {
     return (
-      <OnboardingScreen 
-        onComplete={() => {
-          AsyncStorage.setItem('@deen_ai_onboarding_done', 'true');
-          setShowOnboarding(false);
-        }} 
-      />
+      <CrashBoundary>
+        <SplashScreen onComplete={handleSplashComplete} />
+      </CrashBoundary>
     );
   }
 
   if (!dbReady) {
     return (
-      <DatabaseSetupScreen onComplete={() => setDbReady(true)} />
+      <CrashBoundary>
+        <DatabaseSetupScreen onComplete={() => setDbReady(true)} />
+      </CrashBoundary>
     );
   }
 
   return (
-    <NavigationContainer>
-      <StatusBar
-        barStyle={isDark ? 'light-content' : 'dark-content'}
-        backgroundColor={colors.surface}
-        translucent={Platform.OS === 'android'}
-      />
-      <RootStack />
-    </NavigationContainer>
+    <CrashBoundary>
+      <NavigationContainer>
+        <StatusBar
+          barStyle={isDark ? 'light-content' : 'dark-content'}
+          backgroundColor={colors.surface}
+          translucent={Platform.OS === 'android'}
+        />
+        <RootStack />
+      </NavigationContainer>
+    </CrashBoundary>
   );
 }
 
@@ -368,7 +386,7 @@ function AppContent() {
 
 export default function App() {
   return (
-    <ThemeProvider defaultMode="system">
+    <ThemeProvider defaultMode="light">
       <AppContent />
     </ThemeProvider>
   );

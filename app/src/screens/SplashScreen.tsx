@@ -1,155 +1,206 @@
 /**
  * SplashScreen - Deen.ai Launch Screen
- * 
- * Material 3 Expressive with spring animations
  * Features:
- * - Logo animation with spring bounce
- * - Progress indicator for DB loading
- * - Dynamic color support
+ * - Uses the exact ChatScreen orbital SVG gradient ring spinning animation around Sparkles badge
+ * - Container background themed (#F4F6FB light / #07080D dark)
+ * - Top ambient aurora glow
+ * - 2-step character-by-character typing: "Deen.ai" → "علم سے روشنی تک"
+ * - Continuous WavyProgressBar
+ * - "Made by Hamza" footer
  */
 
-import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, Platform, Image } from 'react-native';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withSpring,
-  withDelay,
-  withTiming,
-  withRepeat,
-  Easing,
-  runOnJS,
-  interpolate,
-} from 'react-native-reanimated';
-import { useTheme, Motion, triggerHaptic } from '../theme/ThemeProvider';
-import { DesignTokens } from '../theme/designTokens';
-import logo from '../../assets/logo.png';
+import React, { useEffect, useState, useRef } from 'react';
+import { View, Text, StyleSheet, Animated as RNAnimated, Easing as RNEasing } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
+import { Sparkles } from 'lucide-react-native';
+import { WavyProgressBar } from '../components/WavyProgressBar';
+import { useTheme, triggerHaptic } from '../theme/ThemeProvider';
+
+const ENGLISH_TEXT = 'Deen.ai';
+const URDU_TEXT = 'علم سے روشنی تک';
 
 interface SplashScreenProps {
   onComplete: () => void;
 }
 
 export default function SplashScreen({ onComplete }: SplashScreenProps) {
-  const { colors, tokens, isDark } = useTheme();
-  
-  // Animation values
-  const logoScale = useSharedValue(0.8);
-  const logoOpacity = useSharedValue(0);
-  const textOpacity = useSharedValue(0);
-  const taglineOpacity = useSharedValue(0);
-  const progress = useSharedValue(0);
-  const progressWidth = useSharedValue(0);
-  const loadingTextOpacity = useSharedValue(0);
+  const { colors, isDark } = useTheme();
+  const [step, setStep] = useState<'english' | 'urdu' | 'complete'>('english');
+  const [englishTyped, setEnglishTyped] = useState(0);
+  const [urduTyped, setUrduTyped] = useState(0);
+  const [progress, setProgress] = useState(0);
 
-  // Trigger animations on mount
+  // Exact ChatScreen orbital spinning ring animation (1100ms smooth continuous spin)
+  const orbitAnim = useRef(new RNAnimated.Value(0)).current;
+
   useEffect(() => {
-    // Logo animation - spring bounce entrance
-    logoScale.value = withSpring(1, { 
-      stiffness: 300, 
-      damping: 20, 
-      mass: 1 
-    });
-    
-    logoOpacity.value = withDelay(100, withTiming(1, { 
-      duration: 500, 
-      easing: Easing.out(Easing.cubic) 
-    }));
+    const orbitLoop = RNAnimated.loop(
+      RNAnimated.timing(orbitAnim, {
+        toValue: 1,
+        duration: 1100,
+        easing: RNEasing.linear,
+        useNativeDriver: true,
+      })
+    );
+    orbitLoop.start();
+    return () => orbitLoop.stop();
+  }, [orbitAnim]);
 
-    // Text fade in
-    textOpacity.value = withDelay(400, withTiming(1, { 
-      duration: 600, 
-      easing: Easing.out(Easing.cubic) 
-    }));
+  const orbitSpin = orbitAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '360deg'],
+  });
 
-    // Tagline
-    taglineOpacity.value = withDelay(600, withTiming(1, { 
-      duration: 600, 
-      easing: Easing.out(Easing.cubic) 
-    }));
-
-    // Progress bar animation
-    progress.value = withDelay(800, withTiming(1, { 
-      duration: 1500, 
-      easing: Easing.linear 
-    }));
-
-    progressWidth.value = withDelay(800, withTiming(1, { 
-      duration: 1500, 
-      easing: Easing.linear 
-    }));
-
-    loadingTextOpacity.value = withDelay(1000, withTiming(1, { 
-      duration: 500 
-    }));
-
-    // Complete after animations
-    const timer = setTimeout(() => {
-      onComplete();
-    }, 2500);
-
-    return () => clearTimeout(timer);
+  // Step 1: English typing
+  useEffect(() => {
+    let i = 0;
+    const timer = setInterval(() => {
+      setEnglishTyped(i);
+      i += 1;
+      if (i > ENGLISH_TEXT.length) {
+        clearInterval(timer);
+        setStep('urdu');
+      }
+    }, 95);
+    return () => clearInterval(timer);
   }, []);
 
-  // Animated styles
-  const logoStyle = useAnimatedStyle(() => ({
-    transform: [
-      { scale: logoScale.value },
-    ],
-    opacity: logoOpacity.value,
-  }));
+  // Step 2: Urdu typing (English stays visible)
+  useEffect(() => {
+    if (step !== 'urdu') return;
+    let i = 0;
+    const timer = setInterval(() => {
+      setUrduTyped(i);
+      i += 1;
+      if (i > URDU_TEXT.length) {
+        clearInterval(timer);
+        setStep('complete');
+      }
+    }, 75);
+    return () => clearInterval(timer);
+  }, [step]);
 
-  const textStyle = useAnimatedStyle(() => ({
-    opacity: textOpacity.value,
-    transform: [{ translateY: interpolate(textOpacity.value, [0, 1], [20, 0]) }],
-  }));
+  // Progress bar smooth update without excessive re-renders
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setProgress((p) => {
+        if (p >= 1) {
+          clearInterval(timer);
+          return 1;
+        }
+        return Math.min(1, p + 0.045);
+      });
+    }, 90);
+    return () => clearInterval(timer);
+  }, []);
 
-  const taglineStyle = useAnimatedStyle(() => ({
-    opacity: taglineOpacity.value,
-  }));
+  // Complete -> haptic + navigate
+  useEffect(() => {
+    if (step !== 'complete') return;
+    const timer = setTimeout(() => {
+      triggerHaptic('success');
+      onComplete();
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [step, onComplete]);
 
-  const progressContainerStyle = useAnimatedStyle(() => ({
-    opacity: loadingTextOpacity.value,
-  }));
+  const englishText = ENGLISH_TEXT.slice(0, englishTyped);
+  const urduText = URDU_TEXT.slice(0, urduTyped);
 
-  const progressBarStyle = useAnimatedStyle(() => ({
-    width: `${interpolate(progressWidth.value, [0, 1], [0, 100])}%`,
-  }));
-
-  const loadingTextStyle = useAnimatedStyle(() => ({
-    opacity: loadingTextOpacity.value,
-  }));
+  const textColor = isDark ? '#F8FAFC' : '#0F172A';
+  const urduColor = isDark ? '#F1F5F9' : '#1E293B';
 
   return (
-    <View style={styles.container}>
-      {/* Logo Animation */}
-      <Animated.View style={styles.logoContainer}>
-        <Animated.View style={logoStyle}>
-          <Image source={logo} style={styles.logoImage} resizeMode="contain" />
-        </Animated.View>
-        
-        <Animated.Text style={[styles.appName, textStyle]}>
-          Deen.ai
-        </Animated.Text>
-        
-        <Animated.Text style={[styles.tagline, taglineStyle]}>
-          Ilm se roshni tak
-        </Animated.Text>
-      </Animated.View>
+    <View style={[styles.container, { backgroundColor: colors.surface }]}>
+      {/* Top ambient aurora glow */}
+      <View style={styles.auroraContainer}>
+        <LinearGradient
+          colors={['rgba(14,165,233,0.14)', 'rgba(99,102,241,0.12)', 'rgba(16,185,129,0.10)', 'transparent']}
+          style={styles.auroraGlow}
+        />
+      </View>
 
-      {/* Progress Section */}
-      <Animated.View style={[styles.progressSection, progressContainerStyle]}>
-        <Animated.Text style={[styles.loadingText, loadingTextStyle]}>
-          Preparing your library...
-        </Animated.Text>
-        
-        <View style={styles.progressTrack}>
-          <Animated.View style={[styles.progressBar, progressBarStyle]} />
+      {/* Centered ChatScreen Orbital Gradient Ring around Sparkles Badge */}
+      <View style={styles.orbitalWrap}>
+        <RNAnimated.View
+          style={[
+            styles.orbitalRingWrap,
+            { transform: [{ rotate: orbitSpin }] },
+          ]}
+        >
+          <Svg width={76} height={76}>
+            <Defs>
+              <SvgLinearGradient id="splash-orbital-ring" x1="0%" y1="0%" x2="100%" y2="100%">
+                <Stop offset="0%" stopColor="#0EA5E9" />
+                <Stop offset="50%" stopColor="#6366F1" />
+                <Stop offset="85%" stopColor="#10B981" />
+                <Stop offset="100%" stopColor="transparent" />
+              </SvgLinearGradient>
+            </Defs>
+            <Circle
+              cx={38}
+              cy={38}
+              r={33}
+              stroke="url(#splash-orbital-ring)"
+              strokeWidth={4}
+              fill="none"
+              strokeDasharray="142 66"
+              strokeLinecap="round"
+            />
+          </Svg>
+        </RNAnimated.View>
+
+        <View
+          style={[
+            styles.avatarInner,
+            {
+              backgroundColor: isDark
+                ? 'rgba(14,165,233,0.15)'
+                : 'rgba(14,165,233,0.10)',
+            },
+          ]}
+        >
+          <Sparkles
+            size={26}
+            color={isDark ? '#38BDF8' : '#0284C7'}
+            strokeWidth={2}
+          />
         </View>
-        
-        <Animated.Text style={[styles.poweredBy, loadingTextStyle]}>
-          Powered by NVIDIA NIM
-        </Animated.Text>
-      </Animated.View>
+      </View>
+
+      {/* Typing container - both visible */}
+      <View style={styles.typingContainer}>
+        <Text style={[styles.typingText, { color: textColor }]}>{englishText}</Text>
+        {(step === 'urdu' || step === 'complete') && (
+          <Text style={[styles.urduFont, { color: urduColor, marginTop: 10 }]}>
+            {urduText}
+          </Text>
+        )}
+      </View>
+
+      {/* Google Wavy Progress Bar */}
+      <View style={styles.progressContainer}>
+        <WavyProgressBar
+          progress={progress}
+          width={220}
+          height={20}
+          isDark={isDark}
+          active={progress < 1}
+        />
+        {progress < 1 && (
+          <Text style={[styles.progressText, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+            {Math.round(progress * 100)}%
+          </Text>
+        )}
+      </View>
+
+      {/* Footer always visible */}
+      <View style={styles.footer}>
+        <Text style={[styles.footerText, { color: isDark ? '#94A3B8' : '#64748B' }]}>
+          Made by Hamza
+        </Text>
+      </View>
     </View>
   );
 }
@@ -157,62 +208,77 @@ export default function SplashScreen({ onComplete }: SplashScreenProps) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0A0A0C', // Will be overridden by theme
+    alignItems: 'center',
     justifyContent: 'center',
+  },
+  auroraContainer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 260,
+  },
+  auroraGlow: {
+    flex: 1,
+  },
+  orbitalWrap: {
+    width: 76,
+    height: 76,
     alignItems: 'center',
-    padding: 24,
+    justifyContent: 'center',
+    position: 'relative',
+    marginBottom: 24,
   },
-  logoContainer: {
+  orbitalRingWrap: {
+    position: 'absolute',
+    width: 76,
+    height: 76,
     alignItems: 'center',
-    marginBottom: 48,
+    justifyContent: 'center',
   },
-  logoImage: {
-    width: 120,
-    height: 120,
+  avatarInner: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  appName: {
-    fontSize: 45,
-    fontWeight: '400',
-    letterSpacing: 0,
+  typingContainer: {
     marginTop: 16,
-    marginBottom: 8,
-    color: '#F8FAFC', // White text for dark theme
-  },
-  tagline: {
-    fontSize: 16,
-    fontWeight: '400',
-    opacity: 0.7,
-    color: '#F8FAFC', // White text for dark theme
-  },
-  progressSection: {
+    marginBottom: 32,
+    width: '100%',
     alignItems: 'center',
+    minHeight: 110,
+  },
+  typingText: {
+    fontSize: 38,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+    textAlign: 'center',
+  },
+  urduFont: {
+    fontFamily: 'NotoNastaliqUrdu-Bold',
+    fontSize: 34,
+    lineHeight: 62,
+    textAlign: 'center',
+  },
+  progressContainer: {
     width: '100%',
-    maxWidth: 300,
+    maxWidth: 260,
+    alignItems: 'center',
   },
-  loadingText: {
-    fontSize: 14,
-    fontWeight: '400',
-    marginBottom: 16,
-    opacity: 0.7,
-    color: '#F8FAFC', // White text for dark theme
+  progressText: {
+    fontSize: 13,
+    marginTop: 8,
+    textAlign: 'center',
   },
-  progressTrack: {
-    width: '100%',
-    height: 4,
-    borderRadius: 9999,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    overflow: 'hidden',
-    marginBottom: 16,
+  footer: {
+    position: 'absolute',
+    bottom: 32,
+    alignSelf: 'center',
   },
-  progressBar: {
-    height: '100%',
-    borderRadius: 9999,
-    backgroundColor: '#10B981',
-  },
-  poweredBy: {
+  footerText: {
     fontSize: 12,
-    fontWeight: '400',
-    opacity: 0.5,
-    color: '#F8FAFC', // White text for dark theme
+    fontWeight: '500',
   },
 });

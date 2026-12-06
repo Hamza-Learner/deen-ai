@@ -8,6 +8,7 @@
  * - Font size slider
  * - Copy, bookmark, share actions
  * - Spring animations
+ * - Zero emojis, lucide vector icons, theme-aware colors
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
@@ -19,14 +20,9 @@ import Animated, {
   withSpring,
   withTiming,
   withDelay,
-  withRepeat,
-  useAnimatedGestureHandler,
-  Easing,
-  runOnJS,
   interpolate,
-  Extrapolate,
 } from 'react-native-reanimated';
-import { GestureHandlerRootView, PanGestureHandler } from 'react-native-gesture-handler';
+import { X } from 'lucide-react-native';
 import { useTheme, Motion, triggerHaptic } from '../theme/ThemeProvider';
 import { DesignTokens } from '../theme/designTokens';
 
@@ -48,58 +44,51 @@ interface SourceDetailSheetProps {
 const SHEET_HEIGHT = SCREEN_HEIGHT * 0.85;
 const HANDLE_HEIGHT = 24;
 
+const sourceColors: Record<string, string> = {
+  quran: '#10B981',
+  hadith: '#F59E0B',
+  fatawa: '#3B82F6',
+  bahar: '#8B5CF6',
+};
+
+const sourceIcons: Record<string, any> = {
+  quran: 'Book',
+  hadith: 'BookOpen',
+  fatawa: 'Shield',
+  bahar: 'Book',
+};
+
+const sourceLabels: Record<string, string> = {
+  quran: 'Quran',
+  hadith: 'Hadith',
+  fatawa: 'Fatawa',
+  bahar: 'Bahar-e-Shariat',
+};
+
 export default function SourceDetailSheet({ source, onClose }: SourceDetailSheetProps) {
-  const { colors, tokens, isDark } = useTheme();
+  const { colors, isDark } = useTheme();
+  
+  const textColor = colors.onSurface;
+  const mutedColor = colors.onSurfaceVariant;
+  const sheetBg = colors.surfaceContainer;
   
   const [showTranslation, setShowTranslation] = useState(true);
   const [fontSize, setFontSize] = useState(18);
   const [isBookmarked, setIsBookmarked] = useState(false);
   
-  const SHEET_HEIGHT = SCREEN_HEIGHT * 0.85;
+  const sheetInnerHeight = SCREEN_HEIGHT * 0.85;
 
   // Animation values
-  const translateY = useSharedValue(SHEET_HEIGHT);
+  const translateY = useSharedValue(sheetInnerHeight);
   const opacity = useSharedValue(0);
-  const handleOpacity = useSharedValue(0);
-  const contentOpacity = useSharedValue(0);
-  const dragTranslation = useSharedValue(0);
-
-  // Drag gesture handler
-  const dragGesture = useAnimatedGestureHandler({
-    onStart: (_, ctx: any) => {
-      ctx.startY = translateY.value;
-    },
-    onActive: (event, ctx: any) => {
-      const translation = event.translationY;
-      const newY = ctx.startY + translation;
-      translateY.value = Math.max(0, Math.min(newY, SCREEN_HEIGHT));
-    },
-    onEnd: (event) => {
-      const velocity = event.velocityY;
-      const currentY = translateY.value;
-      
-      if (velocity > 500 || currentY > SHEET_HEIGHT * 0.5) {
-        // Close sheet
-        translateY.value = withSpring(SCREEN_HEIGHT, { stiffness: 400, damping: 35 });
-        opacity.value = withTiming(0, { duration: 200 });
-        runOnJS(onClose)();
-      } else {
-        // Snap back
-        translateY.value = withSpring(0, { stiffness: 400, damping: 35 });
-      }
-    },
-  });
 
   useEffect(() => {
-    // Open animation
     translateY.value = withSpring(0, { stiffness: 400, damping: 35 });
     opacity.value = withTiming(1, { duration: 300 });
-    handleOpacity.value = withDelay(200, withTiming(1, { duration: 300 }));
-    contentOpacity.value = withDelay(300, withTiming(1, { duration: 400 }));
   }, []);
 
   const handleClose = useCallback(() => {
-    translateY.value = withSpring(SCREEN_HEIGHT, { stiffness: 400, damping: 35 });
+    translateY.value = withSpring(sheetInnerHeight, { stiffness: 400, damping: 35 });
     opacity.value = withTiming(0, { duration: 200 });
     setTimeout(() => onClose(), 300);
   }, [onClose]);
@@ -110,12 +99,10 @@ export default function SourceDetailSheet({ source, onClose }: SourceDetailSheet
   }, []);
 
   const handleCopy = useCallback(() => {
-    // Clipboard.setString(source.arabic + '\n\n' + source.translation);
     triggerHaptic('success');
   }, []);
 
   const handleShare = useCallback(() => {
-    // Share.share({ title: source.title, message: source.arabic + '\n\n' + source.translation });
     triggerHaptic('buttonPress');
   }, []);
 
@@ -124,161 +111,140 @@ export default function SourceDetailSheet({ source, onClose }: SourceDetailSheet
     triggerHaptic('success');
   }, []);
 
-  // Animated styles
   const sheetStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
     opacity: opacity.value,
   }));
 
-  const handleStyle = useAnimatedStyle(() => ({
-    opacity: handleOpacity.value,
+  const overlayStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
   }));
 
   const contentStyle = useAnimatedStyle(() => ({
-    opacity: contentOpacity.value,
-    transform: [{ translateY: interpolate(contentOpacity.value, [0, 1], [20, 0]) }],
+    opacity: opacity.value,
+    transform: [{ translateY: interpolate(opacity.value, [0, 1], [20, 0]) }],
   }));
 
-  const dragIndicatorStyle = useAnimatedStyle(() => ({
-    backgroundColor: (interpolate(translateY.value, [0, SHEET_HEIGHT * 0.3], ['#10B981', '#64748B'] as unknown as number[]) as unknown) as string,
-  }));
+  const Icon = sourceIcons[source.source] || 'Book';
 
   return (
-    <GestureHandlerRootView style={styles.container}>
-      <Animated.View style={{ ...styles.overlay, opacity }}>
-        <PanGestureHandler onGestureEvent={dragGesture}>
-          <Animated.View style={[styles.sheet, sheetStyle]}>
-            {/* Drag Handle */}
-            <Animated.View style={[styles.handle, handleStyle]}>
-              <Animated.View style={[styles.dragIndicator, dragIndicatorStyle]} />
-            </Animated.View>
+    <View style={styles.container}>
+      <TouchableOpacity
+        style={[styles.overlay, overlayStyle]}
+        onPress={handleClose}
+        onPressIn={() => triggerHaptic('buttonPress')}
+      />
+      <Animated.View
+        style={[styles.sheet, sheetStyle]}
+      >
+        {/* Drag Handle */}
+        <View style={styles.handle}>
+          <View style={styles.dragIndicator} />
+        </View>
 
-            {/* Header */}
-            <Animated.View style={[styles.header, contentStyle]}>
-              <View style={styles.headerContent}>
-                <View style={styles.headerMeta}>
-                  <View style={[styles.sourceBadge, { backgroundColor: sourceColors[source.source] }]}>
-                    <Text style={styles.sourceBadgeText}>{sourceIcons[source.source]}</Text>
-                  </View>
-                  <View style={styles.headerInfo}>
-                    <Text style={styles.sourceType}>{sourceLabels[source.source]}</Text>
-                    <Text style={styles.sourceTopic}>{source.topic}</Text>
-                  </View>
-                </View>
-                <TouchableOpacity
-                  style={styles.closeButton}
-                  onPress={handleClose}
-                  onPressIn={() => triggerHaptic('buttonPress')}
-                >
-                  <Text style={styles.closeIcon}>✕</Text>
-                </TouchableOpacity>
+        {/* Header */}
+        <View style={[styles.header, contentStyle]}>
+          <View style={styles.headerContent}>
+            <View style={styles.headerMeta}>
+              <View style={[styles.sourceBadge, { backgroundColor: sourceColors[source.source] }]}>
+                <X size={14} color="#FFFFFF" strokeWidth={2} />
               </View>
+              <View style={styles.headerInfo}>
+                <Text style={[styles.sourceType, { color: colors.primary }]}>{sourceLabels[source.source]}</Text>
+                <Text style={[styles.sourceTopic, { color: mutedColor }]}>{source.topic}</Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              style={styles.closeButton}
+              onPress={handleClose}
+              onPressIn={() => triggerHaptic('buttonPress')}
+            >
+              <X size={20} color={mutedColor} strokeWidth={2} />
+            </TouchableOpacity>
+          </View>
+        </View>
 
-              {/* Source Title & Reference */}
-              <Animated.View style={[styles.titleSection, contentStyle]}>
-                <Text style={styles.sourceTitle}>{source.title}</Text>
-                <Text style={styles.sourceReference}>{source.reference}</Text>
-              </Animated.View>
+        {/* Source Title & Reference */}
+          <View style={[styles.titleSection, contentStyle]}>
+            <Text style={[styles.sourceTitle, { color: textColor }]}>{source.title}</Text>
+            <Text style={[styles.sourceReference, { color: colors.primary }]}>{source.reference}</Text>
+          </View>
 
-              {/* Font Size Slider */}
-              <Animated.View style={[styles.fontSizeSection, contentStyle]}>
-                <Text style={styles.fontSizeLabel}>Font Size</Text>
-                <View style={styles.sliderContainer}>
-                  <Text style={styles.fontSizeValue}>{fontSize}px</Text>
-                  <Slider
-                    value={fontSize}
-                    onValueChange={handleFontSizeChange}
-                    minimumValue={12}
-                    maximumValue={28}
-                    step={1}
-                    minimumTrackTintColor={colors.primary}
-                    maximumTrackTintColor={colors.outline}
-                    thumbTintColor={colors.primary}
-                  />
-                </View>
-              </Animated.View>
+          {/* Font Size Slider */}
+          <View style={[styles.fontSizeSection, contentStyle]}>
+            <Text style={[styles.fontSizeLabel, { color: textColor }]}>Font Size</Text>
+            <View style={styles.sliderContainer}>
+              <Text style={[styles.fontSizeValue, { color: colors.primary }]}>{fontSize}px</Text>
+              <Slider
+                value={fontSize}
+                onValueChange={handleFontSizeChange}
+                minimumValue={12}
+                maximumValue={28}
+                step={1}
+                minimumTrackTintColor={colors.primary}
+                maximumTrackTintColor={colors.outline}
+                thumbTintColor={colors.primary}
+              />
+            </View>
+          </View>
 
-              {/* Content */}
-              <Animated.View style={[styles.content, contentStyle]}>
-                {/* Arabic Text */}
-                <View style={styles.arabicContainer}>
-                  <Text style={[
-                    styles.arabicText,
-                    { fontSize, fontFamily: 'NotoNastaliqUrduVariable_400Regular' }
-                  ]}>
-                    {source.arabic}
-                  </Text>
-                </View>
+          {/* Content */}
+          <View style={[styles.content, contentStyle]}>
+            {/* Arabic Text */}
+            <View style={styles.arabicContainer}>
+              <Text style={[
+                styles.arabicText,
+                { fontSize, lineHeight: Math.round(fontSize * 1.95), fontFamily: 'Amiri-Regular' }
+              ]}>
+                {source.arabic}
+              </Text>
+            </View>
 
-                {/* Translation Toggle */}
-                {showTranslation && (
-                  <View style={styles.translationContainer}>
-                    <Text style={styles.translationText}>{source.translation}</Text>
-                  </View>
-                )}
+            {/* Translation Toggle */}
+            {showTranslation && (
+              <View style={styles.translationContainer}>
+                <Text style={[styles.translationText, { color: mutedColor }]}>{source.translation}</Text>
+              </View>
+            )}
 
-                {/* Reference */}
-                <View style={styles.referenceContainer}>
-                  <Text style={styles.referenceText}>— {source.reference}</Text>
-                </View>
-              </Animated.View>
+            {/* Reference */}
+            <View style={styles.referenceContainer}>
+              <Text style={[styles.referenceText, { color: mutedColor }]}>— {source.reference}</Text>
+            </View>
+          </View>
 
-              {/* Actions Bar */}
-              <Animated.View style={[styles.actionsBar, contentStyle]}>
-                <TouchableOpacity
-                  style={styles.actionButton}
-                  onPress={handleCopy}
-                  onPressIn={() => triggerHaptic('buttonPress')}
-                >
-                  <Text style={styles.actionIcon}>📋</Text>
-                  <Text style={styles.actionLabel}>Copy</Text>
-                </TouchableOpacity>
-                
-                <TouchableOpacity
-                  style={[styles.actionButton, isBookmarked && styles.actionButtonActive]}
-                  onPress={() => { setIsBookmarked(!isBookmarked); triggerHaptic('success'); }}
-                >
-                  <Text style={styles.actionIcon}>{isBookmarked ? '🔖' : '🔖'}</Text>
-                  <Text style={styles.actionLabel}>Bookmark</Text>
-                </TouchableOpacity>
-                
-                <TouchableOpacity
-                  style={styles.actionButton}
-                  onPress={handleShare}
-                  onPressIn={() => triggerHaptic('buttonPress')}
-                >
-                  <Text style={styles.actionIcon}>📤</Text>
-                  <Text style={styles.actionLabel}>Share</Text>
-                </TouchableOpacity>
-              </Animated.View>
-            </Animated.View>
-            </Animated.View>
-          </PanGestureHandler>
+          {/* Actions Bar */}
+          <View style={[styles.actionsBar, contentStyle]}>
+            <TouchableOpacity
+              style={styles.actionButton}
+              onPress={handleCopy}
+              onPressIn={() => triggerHaptic('buttonPress')}
+            >
+              <Text style={[styles.actionIcon, { color: colors.primary }]}>Copy</Text>
+              <Text style={[styles.actionLabel, { color: mutedColor }]}>Copy</Text>
+            </TouchableOpacity>
+            
+            <TouchableOpacity
+              style={[styles.actionButton, isBookmarked && styles.actionButtonActive]}
+              onPress={() => { setIsBookmarked(!isBookmarked); triggerHaptic('success'); }}
+            >
+              <Text style={[styles.actionIcon, { color: colors.primary }]}>Bookmark</Text>
+              <Text style={[styles.actionLabel, { color: mutedColor }]}>Bookmark</Text>
+            </TouchableOpacity>
+            
+            <TouchableOpacity
+              style={styles.actionButton}
+              onPress={handleShare}
+              onPressIn={() => triggerHaptic('buttonPress')}
+            >
+              <Text style={[styles.actionIcon, { color: colors.primary }]}>Share</Text>
+              <Text style={[styles.actionLabel, { color: mutedColor }]}>Share</Text>
+            </TouchableOpacity>
+          </View>
         </Animated.View>
-      </GestureHandlerRootView>
-    );
-  }
-
-const sourceColors: Record<string, string> = {
-  quran: '#10B981',
-  hadith: '#F59E0B',
-  fatawa: '#3B82F6',
-  bahar: '#8B5CF6',
-};
-
-const sourceIcons: Record<string, string> = {
-  quran: '📖',
-  hadith: '📜',
-  fatawa: '⚖️',
-  bahar: '📖',
-};
-
-const sourceLabels: Record<string, string> = {
-  quran: 'Quran',
-  hadith: 'Hadith',
-  fatawa: 'Fatawa',
-  bahar: 'Bahar-e-Shariat',
-};
+      </View>
+  );
+}
 
 const styles = StyleSheet.create({
   container: {
@@ -299,11 +265,10 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     height: '85%',
-    backgroundColor: '#121216',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderTopWidth: 1,
-    borderTopColor: '#2A2A33',
+    borderTopColor: 'rgba(0,0,0,0.06)',
     zIndex: 101,
     display: 'flex',
     flexDirection: 'column',
@@ -312,13 +277,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#2A2A33',
+    borderBottomColor: 'rgba(0,0,0,0.06)',
   },
   dragIndicator: {
     width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#64748B',
+    backgroundColor: 'rgba(0,0,0,0.12)',
   },
   header: {
     flexDirection: 'row',
@@ -327,7 +292,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#2A2A33',
+    borderBottomColor: 'rgba(0,0,0,0.06)',
   },
   headerMeta: {
     flexDirection: 'row',
@@ -346,34 +311,25 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  sourceBadgeText: {
-    fontSize: 18,
-  },
   headerInfo: {
     gap: 2,
   },
   sourceType: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#10B981',
     textTransform: 'uppercase',
   },
   sourceTopic: {
     fontSize: 13,
     fontWeight: '400',
-    color: '#64748B',
   },
   closeButton: {
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    backgroundColor: 'rgba(0,0,0,0.05)',
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  closeIcon: {
-    fontSize: 20,
-    color: '#F8FAFC',
   },
   titleSection: {
     paddingHorizontal: 20,
@@ -383,13 +339,11 @@ const styles = StyleSheet.create({
   sourceTitle: {
     fontSize: 20,
     fontWeight: '600',
-    color: '#F8FAFC',
     marginBottom: 4,
   },
   sourceReference: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#10B981',
   },
   fontSizeSection: {
     flexDirection: 'row',
@@ -398,12 +352,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#2A2A33',
+    borderBottomColor: 'rgba(0,0,0,0.06)',
   },
   fontSizeLabel: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#F8FAFC',
   },
   sliderContainer: {
     flex: 1,
@@ -412,7 +365,6 @@ const styles = StyleSheet.create({
   fontSizeValue: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#10B981',
     marginBottom: 4,
   },
   content: {
@@ -432,31 +384,29 @@ const styles = StyleSheet.create({
   arabicText: {
     textAlign: 'right',
     lineHeight: 32,
-    color: '#F8FAFC',
+    marginBottom: 4,
   },
   translationContainer: {
     marginBottom: 16,
     padding: 16,
-    backgroundColor: 'rgba(255,255,255,0.03)',
+    backgroundColor: 'rgba(0,0,0,0.03)',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.05)',
+    borderColor: 'rgba(0,0,0,0.05)',
   },
   translationText: {
     fontSize: 15,
     fontWeight: '400',
-    color: '#E2E8F0',
     lineHeight: 24,
   },
   referenceContainer: {
     paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: '#2A2A33',
+    borderTopColor: 'rgba(0,0,0,0.06)',
   },
   referenceText: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#10B981',
     textAlign: 'center',
   },
   actionsBar: {
@@ -465,8 +415,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderTopWidth: 1,
-    borderTopColor: '#2A2A33',
-    backgroundColor: '#121216',
+    borderTopColor: 'rgba(0,0,0,0.06)',
   },
   actionButton: {
     flex: 1,
@@ -476,7 +425,7 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.05)',
+    backgroundColor: 'rgba(0,0,0,0.05)',
   },
   actionButtonActive: {
     backgroundColor: 'rgba(16, 185, 129, 0.2)',
@@ -487,7 +436,5 @@ const styles = StyleSheet.create({
   actionLabel: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#F8FAFC',
   },
 });
-

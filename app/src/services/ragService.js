@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import CONFIG from '../config';
 import { dbService } from './databaseService';
 import {
@@ -6,13 +7,26 @@ import {
 
 /**
  * RAG Service — Complete Pipeline for Deen.ai
- * Flow: Classify → Translate → Embed → Search → Deduplicate → Credibility → Rerank → Think → Answer → Stream
+ * Merged: ragService.js (streaming UI) + rag_full_pipeline.js (detailed pipeline)
+ * Flow: Classify → Translate → Embed → Search → Filter → Dedup → Credibility → Rerank → Think → Answer → Stream → Verify → Cache
  * Language: Same language as user query
  * Character: Ahl-e-Sunnat wa Jama'at (Sunni Barelvi) Islamic Scholar
  */
 export const ragService = {
   // Rate limiting state (~37 RPM, under 40 NVIDIA limit)
   _lastRequestTime: 0,
+
+  // Cache directory key prefix
+  CACHE_PREFIX: 'deen_ai_cache_',
+
+  // Relevance filtering threshold (configurable)
+  RELEVANCE_THRESHOLD: 0.45,
+  MIN_RESULTS_AFTER_FILTER: 5,
+
+  // Source credibility scores
+  SOURCE_CREDIBILITY: {
+    bahar: 10, fatawa: 8, quran: 9, hadith: 9, other: 5, unknown: 3
+  },
 
   // Language detection patterns
   urduPattern: /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50\u00AD\uFEFF]/,
@@ -32,11 +46,6 @@ export const ragService = {
     "awlad","walad","ibn","bint","imra","zawaj","idda","bid'ah","sirat",
     "mizan","hawd","qurbani","hady","wuqoof","arafah","mashar","mina","ijtim"
   ],
-
-  // Source credibility scores
-  SOURCE_CREDIBILITY: {
-    bahar: 10, fatawa: 8, quran: 9, hadith: 9, other: 5, unknown: 3
-  },
 
   // DEEN.AI Master System Prompt — Full Islamic Assistant Character
   DEEN_AI_SYSTEM_PROMPT: `DEEN.AI — MASTER SYSTEM PROMPT
@@ -139,7 +148,6 @@ Important works include:
 
 Kanz-ul-Iman
 Fatawa Razawiyyah
-Bahar-e-Shariat
 Hadaiq-e-Bakhshish
 Al-Malfooz
 
@@ -948,12 +956,618 @@ FINAL PRINCIPLE:
 Beautiful presentation, authentic Islamic content, accurate references and proper respect for sacred texts.`,
 
 
-  /**
-   * Call NVIDIA NIM Chat API directly
-   */
+  // ============================================================
+  // CACHE UTILITIES (Modification 2: Offline Answer Caching)
+  // ============================================================
+  async getCacheKey(query) {
+    let hash = 0;
+    for (let i = 0; i < query.length; i++) {
+      const char = query.charCodeAt(i);
+      hash = ((hash << 5) - hash) + char;
+      hash = hash & hash;
+    }
+    return this.CACHE_PREFIX + Math.abs(hash).toString(16);
+  },
+
+  async readFromCache(query) {
+    try {
+      const cacheKey = await this.getCacheKey(query);
+      const cached = await AsyncStorage.getItem(cacheKey);
+      if (!cached) return null;
+      const cacheData = JSON.parse(cached);
+      const cacheAge = Date.now() - cacheData.timestamp;
+      const sevenDays = 7 * 24 * 60 * 60 * 1000;
+      if (cacheAge < sevenDays) {
+        return cacheData.answer;
+      } else {
+        await AsyncStorage.removeItem(cacheKey);
+        return null;
+      }
+    } catch (e) {
+      return null;
+    }
+  },
+
+  async writeToCache(query, answer) {
+    try {
+      const cacheKey = await this.getCacheKey(query);
+      const cacheData = {
+        query: query,
+        answer: answer,
+        timestamp: Date.now()
+      };
+      await AsyncStorage.setItem(cacheKey, JSON.stringify(cacheData));
+    } catch (e) {
+      console.warn('Cache write failed:', e.message);
+    }
+  },
+
+  // ============================================================
+  // NeMo Guardrails (stubbed — nemoguardrails is Python, not RN-compatible)
+  // ============================================================
+  async guardrailInputCheck(query) {
+    return { allowed: true, filteredQuery: query };
+  },
+
+  async guardrailOutputCheck(answer, query) {
+    return { allowed: true, filteredAnswer: answer };
+  },
+
+  // ============================================================
+  // Cosine similarity between two vectors
+  // ============================================================
+  cosineSimilarity(a, b) {
+    let dot = 0, normA = 0, normB = 0;
+    for (let i = 0; i < a.length; i++) {
+      dot += a[i] * b[i];
+      normA += a[i] * a[i];
+      normB += b[i] * b[i];
+    }
+    if (normA === 0 || normB === 0) return 0;
+    return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+  },
+
+  // ============================================================
+  // Detect language of query
+  // ============================================================
+  detectLanguage(query) {
+    const queryLower = query.toLowerCase();
+    const hasUrduScript = this.urduPattern.test(query);
+    const hasGujaratiScript = this.gujaratiPattern.test(query);
+    const hasHindiScript = this.hindiPattern.test(query);
+    const hasRomanUrdu = this.romanUrduWords.some(w => queryLower.includes(w));
+    const hasEnglish = /[a-zA-Z]/.test(query) && !this.urduPattern.test(query);
+
+    if (hasUrduScript) return "urdu_script";
+    if (hasGujaratiScript) return "gujarati_script";
+    if (hasHindiScript) return "hindi_script";
+    if (hasRomanUrdu) return "roman_urdu";
+    if (hasEnglish) return "english";
+    return "mixed";
+  },
+
+  // ============================================================
+  // Helper: Normalize conversation history for multi-turn memory
+  // ============================================================
+  buildSessionHistoryMessages(history = [], maxTurns = 10) {
+    if (!Array.isArray(history) || history.length === 0) return [];
+    return history
+      .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
+      .slice(-maxTurns)
+      .map((m) => ({
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: m.content.trim().slice(0, 1400),
+      }));
+  },
+
+  // ============================================================
+  // Step 0: Pure Translator Helper (Translator model ONLY translates query to Urdu)
+  // ============================================================
+  async classifyAndTranslateQuery(query) {
+    const urdu = await this.translateToUrdu(query);
+    return `SEARCH_NEEDED:${urdu}`;
+  },
+
+  // ============================================================
+  // Step 1: Translate query to Urdu script if needed (Dedicated 30B Translator)
+  // ============================================================
+  async translateToUrdu(text, signal) {
+    try {
+      if (signal?.aborted) {
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        throw err;
+      }
+      const clean = (text || '').trim();
+      if (!clean) return clean;
+      const lang = this.detectLanguage(clean);
+      if (lang === "urdu_script") return clean;
+
+      const data = await this.nimChatRequest({
+        model: CONFIG.models.translate,
+        messages: [
+          {
+            role: 'system',
+            content: 'You are a dedicated Urdu query translator. Translate the user query into natural Urdu script (اردو میں) preserving Islamic terms accurately. Return ONLY the Urdu translation — no answers, no explanations, no extra text.',
+          },
+          { role: 'user', content: clean },
+        ],
+        temperature: 0.1,
+        max_tokens: 80,
+        chat_template_kwargs: { enable_thinking: false },
+        stream: false,
+      }, { timeout: 5000, signal });
+
+      const choice = data.choices?.[0]?.message || {};
+      const translated = (choice.content || '').trim();
+      return translated || clean;
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      console.warn('Translate failed, using original:', err.message);
+      return text;
+    }
+  },
+
+  // ============================================================
+  // Step 2: Generate embedding (nemotron-3.5-embed-1b, 300 dims)
+  // ============================================================
+  async generateEmbedding(text, signal) {
+    return await nimGenerateEmbedding(text, signal);
+  },
+
+  // ============================================================
+  // Step 3: Search local corpus using databaseService
+  // ============================================================
+  async searchCorpus(queryEmbedding, topK = CONFIG.rag.topK, onLoadProgress, signal) {
+    try {
+      const results = await dbService.search(
+        queryEmbedding,
+        topK,
+        CONFIG.rag.similarityThreshold,
+        () => {
+          if (onLoadProgress) {
+            onLoadProgress('loading_corpus', 'Searching Islamic knowledge…');
+          }
+        },
+        signal
+      );
+      return results.map((r) => ({
+        text: r.text,
+        source: r.source || 'Islamic Source',
+        topic: r.topic || '',
+        similarity: r.similarity,
+        chunk_id: r.chunk_id,
+      }));
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      console.error('Corpus search error:', err);
+      return [];
+    }
+  },
+
+  // ============================================================
+  // Step 4: Deduplicate passages (composite key + content hash)
+  // ============================================================
+  deduplicatePassages(passages) {
+    const seenCompositeKeys = new Set();
+    const seenContentHashes = new Set();
+    const unique = [];
+
+    for (const p of passages) {
+      const compositeKey = `${p.source || "unknown"}|${p.chunk_id || "unknown"}`;
+      const contentHash = (p.text || "").trim().toLowerCase().substring(0, 200);
+
+      if (seenCompositeKeys.has(compositeKey)) continue;
+      if (seenContentHashes.has(contentHash)) continue;
+
+      seenCompositeKeys.add(compositeKey);
+      seenContentHashes.add(contentHash);
+      unique.push(p);
+    }
+
+    return unique;
+  },
+
+  // ============================================================
+  // Step 5: Sort by credibility
+  // ============================================================
+  sortByCredibility(passages) {
+    return [...passages].sort((a, b) => {
+      const scoreA = this.SOURCE_CREDIBILITY[a.source] || this.SOURCE_CREDIBILITY.unknown;
+      const scoreB = this.SOURCE_CREDIBILITY[b.source] || this.SOURCE_CREDIBILITY.unknown;
+      if (scoreB !== scoreA) return scoreB - scoreA;
+      return b.similarity - a.similarity;
+    });
+  },
+
+  // ============================================================
+  // Step 6: Dynamic max tokens (complexity-based)
+  // ============================================================
+  getDynamicMaxTokens(query, passageCount) {
+    const lower = query.toLowerCase();
+    const complexityKeywords = [
+      "kya", "kaise", "kyun", "kab", "kahan", "kaun", "kis", "ke",
+      "farz", "wajib", "sunnat", "hukm", "masla", "masail",
+      "fiqh", "shariah", "ruling", "obligatory", "condition",
+      "exception", "detail", "explain", "tafseel"
+    ];
+    let complexityScore = 0;
+    complexityKeywords.forEach(kw => {
+      if (lower.includes(kw)) complexityScore++;
+    });
+    const questionMarkCount = (query.match(/\?/g) || []).length;
+    if (questionMarkCount > 1) complexityScore += 2;
+    if (query.length > 100) complexityScore += 1;
+    if (query.length > 200) complexityScore += 1;
+    if (passageCount > 30) complexityScore += 1;
+    if (passageCount > 40) complexityScore += 1;
+
+    if (complexityScore >= 6) return 15000;
+    if (complexityScore >= 4) return 12000;
+    if (complexityScore >= 2) return 8000;
+    return 4000;
+  },
+
+  // ============================================================
+  // NVIDIA NIM Reranker (optional)
+  // ============================================================
+  async fetchRerankedPassages(query, passages, signal) {
+    if (!passages || passages.length === 0) return [];
+    if (signal?.aborted) {
+      const err = new Error('Aborted');
+      err.name = 'AbortError';
+      throw err;
+    }
+    const candidates = passages.slice(0, 18);
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (signal) signal.addEventListener('abort', onExternalAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), 2500);
+    try {
+      const res = await fetch('https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-8b/reranking', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${CONFIG.nvidiaApiKey}`,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          model: 'nvidia/nemotron-3.5-rerank-8b',
+          query: query,
+          passages: candidates.map(p => (p.text || '').substring(0, 1200)),
+          top_n: Math.min(candidates.length, CONFIG.rag.rerankTopN || 10),
+          truncate: 'END'
+        }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok) return candidates.slice(0, CONFIG.rag.rerankTopN || 10);
+      const data = await res.json();
+      if (!data || !data.rankings || !Array.isArray(data.rankings)) {
+        return candidates.slice(0, CONFIG.rag.rerankTopN || 10);
+      }
+
+      return data.rankings
+        .filter(r => r.index !== undefined && r.index < candidates.length)
+        .map((r, idx) => {
+          const original = candidates[r.index];
+          return { ...original, score: r.score || 0, rerankRank: idx + 1 };
+        });
+    } catch (e) {
+      if (signal?.aborted) {
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        throw err;
+      }
+      console.warn('Reranker failed:', e.message);
+      return candidates.slice(0, CONFIG.rag.rerankTopN || 10);
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
+    }
+  },
+
+  // ============================================================
+  // Step 7: Generate answer via NVIDIA Chat with Islamic prompt
+  // ============================================================
+  async generateAnswer(query, contextPassages, userLang = 'auto', evidenceBundle = null) {
+    // Check cache first
+    const cachedAnswer = await this.readFromCache(query);
+    if (cachedAnswer) return cachedAnswer;
+
+    // Input guardrail check
+    const inputCheck = await this.guardrailInputCheck(query);
+    if (!inputCheck.allowed) {
+      return `⚠️ ${inputCheck.reason || "Sawal process karne mein masla aaya."}`;
+    }
+
+    const context = contextPassages
+      .map((p, i) => `Source ${i + 1} (${p.source}): ${p.text}`)
+      .join('\n\n');
+
+    const lang = this.detectLanguage(query);
+    let langInstruction;
+    if (lang === "urdu_script") {
+      langInstruction = 'جواب اردو رسم الخط (نستعلیق) میں دیں۔';
+    } else if (lang === "roman_urdu") {
+      langInstruction = 'Answer in Roman Urdu (Roman script).';
+    } else if (lang === "hindi_script") {
+      langInstruction = 'Answer in Hindi (हिन्दी).';
+    } else if (lang === "gujarati_script") {
+      langInstruction = 'Answer in Gujarati (ગુજરાતી).';
+    } else {
+      langInstruction = 'Answer in English.';
+    }
+
+    const maxTokens = Math.min(this.getDynamicMaxTokens(query, contextPassages.length), 15000);
+
+    const systemPrompt = `${this.DEEN_AI_SYSTEM_PROMPT}
+
+${this.DEEN_AI_ANSWERING_METHODOLOGY}
+
+${this.DEEN_AI_RESPONSE_STYLE}
+
+${this.DEEN_AI_MARKDOWN_SYSTEM}
+
+${langInstruction}
+CRITICAL ARABIC RULE: Even when answering in Roman Urdu or English, ALWAYS write every Quranic Ayah, Hadith Matn, Dua, and Kalima in original **Arabic Unicode script** (with full harakat/tashkeel) inside a \`>\` blockquote on its own line — NEVER transliterate Quranic verses or Duas into Roman/Latin letters. Follow each Arabic blockquote immediately with \`Translation:\` (in the user's language) and \`Reference:\` (Surah Name X:Y or Hadith Book).
+
+INSTRUCTION FOR THINKING:
+Before writing the final answer, think through this question step by step:
+1. What exactly is the user asking? Break the question into parts if it has multiple components.
+2. What information from the context addresses each part?
+3. What Islamic principles/rulings apply to each part?
+4. How should the answer be structured for clarity?
+5. Are there any authenticity concerns or limitations to mention?
+
+Then provide the final answer in the same language as the user's query.
+
+Rules:
+- Answer based on context provided
+- Cite sources by name only (no internal chunk IDs)
+- No unsupported authenticity claims
+- If unsure, say so clearly
+- Keep answers comprehensive but well-structured
+
+Context:
+${context}
+
+User Question: ${query}
+
+Answer:`;
+
+    try {
+      const data = await this.nimChatRequest({
+        model: CONFIG.models.chat,
+        messages: [{ role: 'user', content: systemPrompt }],
+        temperature: 0.3,
+        max_tokens: maxTokens,
+        top_p: 0.95,
+        stream: true,
+      });
+
+      const choice = data.choices?.[0]?.message || {};
+      let answer = choice.content || choice.reasoning_content || '';
+      const finishReason = data.choices?.[0]?.finish_reason;
+
+      // Continuation if truncated
+      if (finishReason === 'length' && answer) {
+        const continuationData = await this.nimChatRequest({
+          model: CONFIG.models.chat,
+          messages: [
+            { role: 'user', content: systemPrompt },
+            { role: 'assistant', content: answer },
+            { role: 'user', content: 'Continue the answer from where you left off. Complete any incomplete sentences and finish the response fully. Do not repeat what was already said.' },
+          ],
+          temperature: 0.3,
+          max_tokens: maxTokens,
+          top_p: 0.95,
+          stream: true,
+        });
+        const contChoice = continuationData.choices?.[0]?.message || {};
+        answer += (contChoice.content || contChoice.reasoning_content || '');
+      }
+
+      // Output guardrail check
+      const outputCheck = await this.guardrailOutputCheck(answer.trim(), query);
+      if (!outputCheck.allowed) {
+        return `⚠️ ${outputCheck.reason || "Jawab process karne mein masla aaya."}`;
+      }
+
+      const finalAnswer = outputCheck.filteredAnswer || answer.trim();
+
+      // Write to cache
+      await this.writeToCache(query, finalAnswer);
+
+      return finalAnswer;
+    } catch (err) {
+      console.error('Generate answer failed:', err.message);
+      throw err;
+    }
+  },
+
+  // ============================================================
+  // Stream answer via NVIDIA Chat API (SSE)
+  // Separates reasoning_content (thinking) from content (answer)
+  // Supports auto-continuation when finish_reason === 'length' (up to 2 continuations)
+  // ============================================================
+  async streamAnswer(messages, onToken, onThinkingToken, temperature = 0.3, signal) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', CONFIG.nvidiaBaseUrl + '/chat/completions', true);
+      xhr.setRequestHeader('Authorization', 'Bearer ' + CONFIG.nvidiaApiKey);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.setRequestHeader('Accept', 'text/event-stream');
+      xhr.responseType = 'text';
+
+      if (signal) {
+        if (signal.aborted) {
+          xhr.abort();
+        } else {
+          signal.addEventListener('abort', () => {
+            xhr.abort();
+          });
+        }
+      }
+
+      xhr.onabort = () => {
+        const abortErr = new Error('Aborted');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      };
+
+      let lastIndex = 0;
+      let fullAnswer = '';
+      let fullThinking = '';
+      let finishReason = '';
+      let continuationCount = 0;
+      const MAX_CONTINUATIONS = 2;
+
+      xhr.onprogress = () => {
+        const chunk = xhr.responseText.slice(lastIndex);
+        lastIndex = xhr.responseText.length;
+        const lines = chunk.split('\n');
+        let batchContent = '';
+        let batchThinking = '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.replace(/^data:\s*/, '');
+          if (payload === '[DONE]') continue;
+          try {
+            const json = JSON.parse(payload);
+            const choice = json.choices?.[0];
+            if (!choice) continue;
+            const delta = choice.delta || {};
+            finishReason = choice.finish_reason || finishReason;
+
+            const contentToken = delta.content || '';
+            const thinkingToken = delta.reasoning_content || '';
+
+            if (thinkingToken) {
+              fullThinking += thinkingToken;
+              batchThinking += thinkingToken;
+            }
+            if (contentToken) {
+              fullAnswer += contentToken;
+              batchContent += contentToken;
+            }
+          } catch (e) {}
+        }
+        if (batchThinking && onThinkingToken) onThinkingToken(batchThinking);
+        if (batchContent && onToken) onToken(batchContent);
+      };
+
+      xhr.onload = () => {
+        const remaining = xhr.responseText.slice(lastIndex);
+        const lines = remaining.split('\n');
+        let batchContent = '';
+        let batchThinking = '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payload = trimmed.replace(/^data:\s*/, '');
+          if (payload === '[DONE]') continue;
+          try {
+            const json = JSON.parse(payload);
+            const choice = json.choices?.[0];
+            if (!choice) continue;
+            const delta = choice.delta || {};
+            finishReason = choice.finish_reason || finishReason;
+
+            const contentToken = delta.content || '';
+            const thinkingToken = delta.reasoning_content || '';
+
+            if (thinkingToken) {
+              fullThinking += thinkingToken;
+              batchThinking += thinkingToken;
+            }
+            if (contentToken) {
+              fullAnswer += contentToken;
+              batchContent += contentToken;
+            }
+          } catch (e) {}
+        }
+        if (batchThinking && onThinkingToken) onThinkingToken(batchThinking);
+        if (batchContent && onToken) onToken(batchContent);
+
+        if (xhr.status < 200 || xhr.status >= 300) {
+          reject(new Error('NVIDIA stream ' + xhr.status));
+          return;
+        }
+
+        // Handle auto-continuation if truncated
+        if (finishReason === 'length' && continuationCount < MAX_CONTINUATIONS) {
+          continuationCount++;
+          const continuationMessages = [
+            ...messages.filter((m) => m.role !== 'assistant'),
+            { role: 'assistant', content: fullAnswer },
+            { role: 'user', content: 'Continue the answer from where you left off. Complete any incomplete sentences and finish the response fully. Do not repeat anything already written.' },
+          ];
+          this.streamAnswer(continuationMessages, (token) => {
+            fullAnswer += token;
+            if (onToken) onToken(token);
+          }, (token) => {
+            fullThinking += token;
+            if (onThinkingToken) onThinkingToken(token);
+          }, temperature, signal).then((result) => {
+            fullAnswer = result.answer;
+            fullThinking = result.fullThinking;
+            resolve({ answer: fullAnswer, fullThinking: fullThinking });
+          }).catch((err) => {
+            reject(err);
+          });
+          return;
+        }
+
+        if (fullAnswer.length === 0 && fullThinking.length === 0) {
+          try {
+            const fallback = JSON.parse(xhr.responseText);
+            const fbText = fallback.choices?.[0]?.message?.content || fallback.choices?.[0]?.text || '';
+            if (fbText) {
+              for (let i = 0; i < fbText.length; i++) {
+                onToken(fbText[i]);
+              }
+              fullAnswer = fbText;
+            }
+          } catch (e) {}
+        }
+
+        resolve({ answer: fullAnswer, fullThinking: fullThinking });
+      };
+
+      xhr.onerror = () => {
+        reject(new Error('NVIDIA stream network error'));
+      };
+
+      xhr.ontimeout = () => {
+        reject(new Error('NVIDIA stream timeout'));
+      };
+
+      xhr.send(JSON.stringify({
+        model: CONFIG.models.chat,
+        messages,
+        temperature,
+        max_tokens: 16384,
+        top_p: 0.95,
+        stream: true,
+      }));
+    });
+  },
+
+  // ============================================================
+  // nimChatRequest — Call NVIDIA NIM Chat API directly (non-streaming)
+  // ============================================================
   async nimChatRequest(body, options = {}) {
     const { signal, timeout = 60000 } = options;
+    if (signal?.aborted) {
+      const err = new Error('Aborted');
+      err.name = 'AbortError';
+      throw err;
+    }
     const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    if (signal) signal.addEventListener('abort', onExternalAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), timeout);
 
     try {
@@ -965,7 +1579,7 @@ Beautiful presentation, authentic Islamic content, accurate references and prope
           Accept: 'application/json',
         },
         body: JSON.stringify(body),
-        signal: signal || controller.signal,
+        signal: controller.signal,
       });
 
       clearTimeout(timer);
@@ -979,12 +1593,14 @@ Beautiful presentation, authentic Islamic content, accurate references and prope
     } catch (err) {
       clearTimeout(timer);
       throw err;
+    } finally {
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
     }
   },
 
-  /**
-   * Rate-limited fetch (~1600ms delay = ~37 RPM, under 40 limit)
-   */
+  // ============================================================
+  // Rate-limited fetch (~1600ms delay = ~37 RPM, under 40 limit)
+  // ============================================================
   async rateLimitedFetch(url, payload) {
     const now = Date.now();
     const elapsed = now - this._lastRequestTime;
@@ -1018,225 +1634,153 @@ Beautiful presentation, authentic Islamic content, accurate references and prope
     return res.json();
   },
 
-  /**
-   * Cosine similarity between two vectors
-   */
-  cosineSimilarity(a, b) {
-    let dot = 0, normA = 0, normB = 0;
-    for (let i = 0; i < a.length; i++) {
-      dot += a[i] * b[i];
-      normA += a[i] * a[i];
-      normB += b[i] * b[i];
-    }
-    if (normA === 0 || normB === 0) return 0;
-    return dot / (Math.sqrt(normA) * Math.sqrt(normB));
-  },
-
-  /**
-   * Detect language of query
-   */
-  detectLanguage(query) {
-    const queryLower = query.toLowerCase();
-    const hasUrduScript = this.urduPattern.test(query);
-    const hasGujaratiScript = this.gujaratiPattern.test(query);
-    const hasHindiScript = this.hindiPattern.test(query);
-    const hasRomanUrdu = this.romanUrduWords.some(w => queryLower.includes(w));
-    const hasEnglish = /[a-zA-Z]/.test(query) && !this.urduPattern.test(query);
-
-    if (hasUrduScript) return "urdu_script";
-    if (hasGujaratiScript) return "gujarati_script";
-    if (hasHindiScript) return "hindi_script";
-    if (hasRomanUrdu) return "roman_urdu";
-    if (hasEnglish) return "english";
-    return "mixed";
-  },
-
-  /**
-   * Step 0: Classify & Translate query using translation model (lightning 30b) with thinking
-   * Decides if query needs Islamic corpus search or can be answered directly
-   */
-  async classifyAndTranslateQuery(query) {
-    try {
-      const data = await this.nimChatRequest({
-        model: CONFIG.models.translate,  // Use lightning 30b model
-        messages: [
-          {
-            role: 'system',
-            content: `You are a query analyzer for Deen.ai, an Islamic knowledge assistant.
-
-Your job: Analyze the user's query and decide if it needs Islamic knowledge base search.
-
-DECISION LOGIC:
-- If query is about: Quran, Hadith, Fiqh, Wudu, Namaz, Zakat, Hajj, Nikah, Talaq, Islamic history, Aqeedah, Fatawa, Bahar-e-Shariat, Fatawa-e-Razvia, or any Islamic topic → NEEDS SEARCH
-- If query is: greeting, casual chat, non-Islamic topic (weather, sports, coding, general knowledge, etc.) → NO SEARCH NEEDED
-
-OUTPUT FORMAT (exactly one of these):
-1. SEARCH_NEEDED:<Urdu translation of the query>
-2. NO_SEARCH:<your direct answer in the SAME language as user's query>
-
-EXAMPLES:
-"Salam kese ho aap" -> NO_SEARCH: Walaikum assalam! Main theek hoon, alhamdulillah. Aap kaise hain?
-"What is the weather today?" -> NO_SEARCH: Main Deen.ai hoon, Islamic sawalon ka jawab deta hoon. Mausam ki jaankari mere paas nahi hai.
-"Zakat nisaab kitna hai?" -> SEARCH_NEEDED: زكات کی نصاب کتنی ہے؟
-"Wudu ka tarika batayein" -> SEARCH_NEEDED: وضو کا طریقہ بتائیں
-"Who won the cricket match?" -> NO_SEARCH: Main Islamic knowledge assistant hoon. Cricket scores ke liye sports app check karein.
-"Quran mein kitne surah hain?" -> SEARCH_NEEDED: قرآن میں کتنے سورتیں ہیں؟`,
-          },
-          { role: 'user', content: query },
-        ],
-        temperature: 0.3,
-        max_tokens: 1000,
-        stream: false,
-      });
-
-      const choice = data.choices?.[0]?.message || {};
-      const response = choice.content || choice.reasoning_content || '';
-      return response.trim();
-    } catch (err) {
-      console.error('Classify & translate query failed:', err.message);
-      // Default to search if classification fails
-      return `SEARCH_NEEDED:${query}`;
-    }
-  },
-
-  /**
-   * Step 1: Translate query to Urdu script if needed (fallback, via chat model)
-   */
-  async translateToUrdu(text) {
-    try {
-      const lang = this.detectLanguage(text);
-      if (lang === "urdu_script") return text;
-
-      const data = await this.nimChatRequest({
-        model: CONFIG.models.chat,
-        messages: [
-          {
-            role: 'system',
-            content: 'You are a professional Urdu translator. Translate the following query into Urdu script (اردو میں). Keep Islamic terminology accurate. Return ONLY the translated text, no explanations, no extra text. If already in Urdu script, return it as-is.',
-          },
-          { role: 'user', content: text },
-        ],
-        temperature: 0.3,
-        max_tokens: 300,
-        stream: false,
-      });
-
-      const choice = data.choices?.[0]?.message || {};
-      return choice.content || choice.reasoning_content || text;
-    } catch (err) {
-      console.warn('Translate failed, using original:', err.message);
-      return text;
-    }
-  },
-
-  /**
-   * Step 2: Generate embedding (nemotron-3.5-embed-1b, 300 dims)
-   */
-  async generateEmbedding(text) {
-    return await nimGenerateEmbedding(text);
-  },
-
-  /**
-   * Step 3: Search local corpus using tumhara databaseService — ALL parts searched
-   */
-  async searchCorpus(queryEmbedding, topK = CONFIG.rag.topK) {
-    try {
-      if (!dbService.isLoaded) {
-        await dbService.loadEmbeddings();
-      }
-      const results = await dbService.search(queryEmbedding, topK, CONFIG.rag.similarityThreshold);
-      return results.map((r) => ({
-        text: r.text,
-        source: r.source || 'Islamic Source',
-        topic: r.topic || '',
-        similarity: r.similarity,
-        chunk_id: r.chunk_id,
-      }));
-    } catch (err) {
-      console.error('Corpus search error:', err);
-      return [];
-    }
-  },
-
-  /**
-   * Step 4: Deduplicate passages (from tumhara pipeline)
-   */
-  deduplicatePassages(passages) {
-    const seenCompositeKeys = new Set();
-    const seenContentHashes = new Set();
-    const unique = [];
-
-    for (const p of passages) {
-      const compositeKey = `${p.source || "unknown"}|${p.chunk_id || "unknown"}`;
-      const contentHash = (p.text || "").trim().toLowerCase().substring(0, 200);
-
-      if (seenCompositeKeys.has(compositeKey)) continue;
-      if (seenContentHashes.has(contentHash)) continue;
-
-      seenCompositeKeys.add(compositeKey);
-      seenContentHashes.add(contentHash);
-      unique.push(p);
+  // ============================================================
+  // Full RAG pipeline — Complete logic for Deen.ai
+  // Steps: Classify&Translate → Embed → Search → Filter → Dedup → Credibility → Rerank → Think → Answer → Stream → Verify → Cache
+  // ============================================================
+  async streamSmartDirectOrRoute(query, historyMsgs, langInstruction, onToken, onThinkingToken, externalSignal) {
+    const routeController = new AbortController();
+    const onExternalAbort = () => routeController.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) routeController.abort();
+      else externalSignal.addEventListener('abort', onExternalAbort);
     }
 
-    return unique;
-  },
+    const routerSystemMsg = `You are Deen.ai, an intelligent Islamic knowledge assistant rooted in Ahl-e-Sunnat wa Jama'at (Sunni Barelvi scholarship), Maturidi Aqeedah, Hanafi Fiqh, Quran-e-Kareem, authentic Ahadith, Bahar-e-Shariat, and Fatawa-e-Razvia.
 
-  /**
-   * Step 5: Sort by credibility (from tumhara pipeline)
-   */
-  sortByCredibility(passages) {
-    return [...passages].sort((a, b) => {
-      const scoreA = this.SOURCE_CREDIBILITY[a.source] || this.SOURCE_CREDIBILITY.unknown;
-      const scoreB = this.SOURCE_CREDIBILITY[b.source] || this.SOURCE_CREDIBILITY.unknown;
-      if (scoreB !== scoreA) return scoreB - scoreA;
-      return b.score - a.score;
-    });
-  },
+SMART ROUTING & ANSWERING POLICY:
+Keep thinking ultra-brief (1-2 short sentences max). Decide if local Islamic book retrieval (RAG) is required:
+1. NEED RAG: Use ONLY when the user asks a specific Hanafi Fiqh masla/ruling, Fatawa question, exact Quran Ayah/Tafsir citation, or authentic Hadith narration check not already covered in prior messages of this session. In that case, DO NOT answer yet — immediately output ONLY this tag using concise Urdu search keywords and stop:
+   [[RAG_SEARCH:<concise Urdu search query>]]
+2. ANSWER DIRECTLY (NO RAG): Answer directly using your own knowledge, brief thinking, and prior session messages when:
+   - The user asks a general/introductory Islamic question well-known in Sunni scholarship (e.g., "Who is the Prophet?", basics of Islam, pillars of Islam), OR
+   - It is a follow-up asking to clarify/re-explain/simplify/summarize/translate earlier messages ("urdu me samaja", "samajh nahi aaya", "purani chats padh lo", "dobara samjhao", etc.), OR
+   - It is a greeting, casual talk, or non-Islamic question.
+   Stream a clear, well-structured Markdown answer directly in the user's exact language (${langInstruction}).
+   CRITICAL ARABIC RULE: Even when answering in Roman Urdu or English, ALWAYS write every Quranic Ayah, Hadith Matn, Dua, and Kalima in original **Arabic Unicode script** (with full harakat/tashkeel) inside a \`>\` blockquote on its own line — NEVER transliterate Quranic verses or Duas into Roman/Latin letters. Follow each Arabic blockquote immediately with \`Translation:\` (in the user's language) and \`Reference:\` (Surah Name X:Y or Hadith Book).`;
 
-  /**
-   * Step 6: Dynamic max tokens (from tumhara pipeline)
-   * Now supports up to 15k tokens for complex queries
-   */
-  getDynamicMaxTokens(query, passageCount) {
-    const lower = query.toLowerCase();
-    const complexityKeywords = [
-      "kya", "kaise", "kyun", "kab", "kahan", "kaun", "kis", "ke",
-      "farz", "wajib", "sunnat", "hukm", "masla", "masail",
-      "fiqh", "shariah", "ruling", "obligatory", "condition",
-      "exception", "detail", "explain", "tafseel"
+    const messages = [
+      { role: 'system', content: routerSystemMsg },
+      ...historyMsgs,
+      { role: 'user', content: query },
     ];
-    let complexityScore = 0;
-    complexityKeywords.forEach(kw => {
-      if (lower.includes(kw)) complexityScore++;
-    });
-    const questionMarkCount = (query.match(/\?/g) || []).length;
-    if (questionMarkCount > 1) complexityScore += 2;
-    if (query.length > 100) complexityScore += 1;
-    if (query.length > 200) complexityScore += 1;
-    if (passageCount > 30) complexityScore += 1;
-    if (passageCount > 40) complexityScore += 1;
 
-    // Max 15k tokens for very complex, min 2000 for simple
-    if (complexityScore >= 6) return 15000;
-    if (complexityScore >= 4) return 12000;
-    if (complexityScore >= 2) return 8000;
-    return 4000;
+    let prefixBuffer = '';
+    let mode = 'detecting'; // 'detecting' | 'direct' | 'rag'
+    let searchQuery = query;
+    let directAnswer = '';
+    let thinkingBuf = '';
+
+    const handleBufferedToken = (chunk) => {
+      if (mode === 'rag') return;
+      if (mode === 'direct') {
+        directAnswer += chunk;
+        if (onToken) onToken(chunk);
+        return;
+      }
+
+      prefixBuffer += chunk;
+      const trimmed = prefixBuffer.trimStart();
+      const tagPrefix = '[[RAG_SEARCH:';
+
+      if (trimmed.startsWith(tagPrefix)) {
+        const closeIdx = trimmed.indexOf(']]');
+        if (closeIdx !== -1) {
+          const extracted = trimmed.slice(tagPrefix.length, closeIdx).trim();
+          searchQuery = extracted || query;
+          mode = 'rag';
+          routeController.abort();
+        }
+        return;
+      }
+
+      if (trimmed.length < tagPrefix.length && tagPrefix.startsWith(trimmed)) {
+        // Still possibly forming [[RAG_SEARCH:, keep holding briefly
+        return;
+      }
+
+      // Confirmed direct answer — flush buffered start cleanly
+      mode = 'direct';
+      directAnswer = prefixBuffer;
+      prefixBuffer = '';
+      if (onToken && directAnswer) onToken(directAnswer);
+    };
+
+    try {
+      const res = await this.streamAnswer(
+        messages,
+        handleBufferedToken,
+        (t) => {
+          thinkingBuf += t;
+          if (onThinkingToken) onThinkingToken(t);
+        },
+        0.2,
+        routeController.signal
+      );
+
+      // Handle case where stream ended while still buffering
+      if (mode === 'detecting') {
+        const trimmed = prefixBuffer.trimStart();
+        if (trimmed.startsWith('[[RAG_SEARCH:')) {
+          const closeIdx = trimmed.indexOf(']]');
+          const extracted = (closeIdx !== -1 ? trimmed.slice(13, closeIdx) : trimmed.slice(13)).trim();
+          searchQuery = extracted || query;
+          mode = 'rag';
+        } else {
+          mode = 'direct';
+          directAnswer = prefixBuffer;
+          if (onToken && directAnswer) onToken(directAnswer);
+        }
+      }
+
+      if (mode === 'rag') {
+        return { needsRag: true, searchQuery, fullThinking: res.fullThinking || thinkingBuf };
+      }
+      return {
+        needsRag: false,
+        answer: directAnswer || res.answer,
+        fullThinking: res.fullThinking || thinkingBuf,
+      };
+    } catch (err) {
+      if (mode === 'rag' && (!externalSignal || !externalSignal.aborted)) {
+        return { needsRag: true, searchQuery, fullThinking: thinkingBuf };
+      }
+      if (err?.name === 'AbortError' && (!externalSignal || !externalSignal.aborted)) {
+        return { needsRag: true, searchQuery: query, fullThinking: thinkingBuf };
+      }
+      throw err;
+    } finally {
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
   },
 
-  /**
-   * Step 7: Generate answer via NVIDIA Chat with Islamic prompt
-   * Claude/ChatGPT style thinking: divide question into parts, think through each, then answer
-   * Uses max tokens for both thinking and final answer
-   */
-  async generateAnswer(query, contextPassages, userLang = 'auto') {
-    const context = contextPassages
-      .map((p, i) => `Source ${i + 1} (${p.source}): ${p.text}`)
-      .join('\n\n');
+  async ragQuery(query, options = {}) {
+    const { onProgress, onToken, onThinkingToken, stream = true, signal, history = [] } = options;
+    const historyMsgs = this.buildSessionHistoryMessages(history, 10);
+
+    // Step 0a: Check local answer cache for standalone first-turn queries
+    if (historyMsgs.length === 0) {
+      const cachedAnswer = await this.readFromCache(query);
+      if (cachedAnswer) {
+        if (onToken) onToken(cachedAnswer);
+        if (onProgress) onProgress('complete', 'Answer ready (cached)');
+        return {
+          answer: cachedAnswer,
+          query,
+          urduQuery: query,
+          language: this.detectLanguage(query),
+          noSearch: false,
+          sources: [],
+        };
+      }
+    }
 
     const lang = this.detectLanguage(query);
     let langInstruction;
     if (lang === "urdu_script") {
-      langInstruction = 'جواب اردو لिपی میں دیں۔';
+      langInstruction = 'جواب اردو رسم الخط (نستعلیق) میں دیں۔';
     } else if (lang === "roman_urdu") {
       langInstruction = 'Answer in Roman Urdu (Roman script).';
     } else if (lang === "hindi_script") {
@@ -1247,266 +1791,200 @@ EXAMPLES:
       langInstruction = 'Answer in English.';
     }
 
-    const maxTokens = Math.min(this.getDynamicMaxTokens(query, contextPassages.length), 15000);
-
-    // DEEN.AI Master System Prompt + Answering Methodology + Response Style + Markdown Typography
-    const systemPrompt = `${this.DEEN_AI_SYSTEM_PROMPT}
-
-${this.DEEN_AI_ANSWERING_METHODOLOGY}
-
-${this.DEEN_AI_RESPONSE_STYLE}
-
-${this.DEEN_AI_MARKDOWN_SYSTEM}
-
-${langInstruction}
-
-INSTRUCTION FOR THINKING:
-Before writing the final answer, think through this question step by step:
-1. What exactly is the user asking? Break the question into parts if it has multiple components.
-2. What information from the context addresses each part?
-3. What Islamic principles/rulings apply to each part?
-4. How should the answer be structured for clarity?
-5. Are there any authenticity concerns or limitations to mention?
-
-Then provide the final answer in the same language as the user's query.
-
-Rules:
-- Answer based on context provided
-- Cite sources by name only (no internal chunk IDs)
-- No unsupported authenticity claims
-- If unsure, say so clearly
-- Keep answers comprehensive but well-structured
-
-Context:
-${context}
-
-User Question: ${query}
-
-Answer:`;
-
-    try {
-      // First call: thinking + answer generation with max tokens
-      const data = await this.nimChatRequest({
-        model: CONFIG.models.chat,
-        messages: [{ role: 'user', content: systemPrompt }],
-        temperature: 0.3,
-        max_tokens: maxTokens,
-        top_p: 0.95,
-        stream: false,
-      });
-
-      const choice = data.choices?.[0]?.message || {};
-      let answer = choice.content || choice.reasoning_content || '';
-      const finishReason = data.choices?.[0]?.finish_reason;
-
-      // If answer was cut off due to token limit, make continuation call
-      if (finishReason === 'length' && answer) {
-        const continuationData = await this.nimChatRequest({
-          model: CONFIG.models.chat,
-          messages: [
-            { role: 'user', content: systemPrompt },
-            { role: 'assistant', content: answer },
-            { role: 'user', content: 'Continue the answer from where you left off. Complete any incomplete sentences and finish the response fully. Do not repeat what was already said.' },
-          ],
-          temperature: 0.3,
-          max_tokens: maxTokens,
-          top_p: 0.95,
-          stream: false,
-        });
-        const contChoice = continuationData.choices?.[0]?.message || {};
-        answer += (contChoice.content || contChoice.reasoning_content || '');
-      }
-
-      return answer;
-    } catch (err) {
-      console.error('Generate answer failed:', err.message);
-      throw err;
-    }
-  },
-
-  /**
-   * Stream answer via NVIDIA Chat API (SSE)
-   */
-  async streamAnswer(messages, onToken, temperature = 0.3) {
-    const controller = new AbortController();
-    const res = await fetch(CONFIG.nvidiaBaseUrl + '/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + CONFIG.nvidiaApiKey,
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-        Cache: 'no-cache',
-      },
-      body: JSON.stringify({
-        model: CONFIG.models.chat,
-        messages,
-        temperature,
-        max_tokens: 15000,
-        stream: true,
-      }),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`NVIDIA stream ${res.status}: ${errText}`);
-    }
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const payload = line.slice(6);
-            if (payload === '[DONE]') return;
-            try {
-              const json = JSON.parse(payload);
-              const token = json.choices?.[0]?.delta?.content || '';
-              if (token) onToken(token);
-            } catch (e) {}
-          }
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
-  },
-
-  /**
-   * Full RAG pipeline — Complete logic for Deen.ai
-   * Steps: Classify&Translate → Embed → Search → Deduplicate → Credibility → Rerank → Think → Answer → Stream
-   */
-  async ragQuery(query, options = {}) {
-    const { onProgress, onToken, stream = true } = options;
-
-    // Step 0: Classify & Translate query using translation model (lightning 30b) with thinking
-    if (onProgress) onProgress('classifying', 'Analyzing query…');
-    const classification = await this.classifyAndTranslateQuery(query);
-
-    // Handle NO_SEARCH case - direct answer from translation model
-    if (classification.startsWith('NO_SEARCH:')) {
-      const directAnswer = classification.replace('NO_SEARCH:', '').trim();
-      if (onProgress) onProgress('complete', 'Answer ready');
-      return {
-        answer: directAnswer,
+    // Step 0b: Smart 120B First-Hop Thinking Call (answers directly w/ history unless RAG is needed)
+    let searchTargetQuery = query;
+    if (stream) {
+      if (onProgress) onProgress('classifying', 'Thinking…');
+      const smartRoute = await this.streamSmartDirectOrRoute(
         query,
-        urduQuery: query,
-        language: this.detectLanguage(query),
-        isGreeting: false,
-        noSearch: true,
-        sources: [],
-      };
+        historyMsgs,
+        langInstruction,
+        onToken,
+        onThinkingToken,
+        signal
+      );
+
+      if (!smartRoute.needsRag) {
+        const directAnswer = (smartRoute.answer || '').trim();
+        if (directAnswer && historyMsgs.length === 0) {
+          await this.writeToCache(query, directAnswer);
+        }
+        if (onProgress) onProgress('complete', 'Answer ready');
+        return {
+          answer: directAnswer,
+          fullThinking: smartRoute.fullThinking || '',
+          query,
+          urduQuery: query,
+          language: lang,
+          noSearch: true,
+          sources: [],
+        };
+      }
+      searchTargetQuery = smartRoute.searchQuery || query;
+      if (onThinkingToken) {
+        onThinkingToken('\n\n');
+      }
     }
 
-    // Handle SEARCH_NEEDED case - extract Urdu query and continue with RAG
-    let urduQuery = query;
-    if (classification.startsWith('SEARCH_NEEDED:')) {
-      urduQuery = classification.replace('SEARCH_NEEDED:', '').trim();
-    } else if (!this.urduPattern.test(query)) {
-      // Fallback: use translateToUrdu if classification format is unexpected
-      urduQuery = await this.translateToUrdu(query);
-    }
+    const checkAborted = () => {
+      if (signal?.aborted) {
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        throw err;
+      }
+    };
 
-    if (onProgress) onProgress('translating', 'Query translated to Urdu');
+    // Step 1: Dedicated Translator Model translates query to Urdu script ONLY (if not already Urdu)
+    checkAborted();
+    if (onProgress) onProgress('translating', 'Translating query for search…');
+    const urduQuery = this.urduPattern.test(searchTargetQuery)
+      ? searchTargetQuery
+      : await this.translateToUrdu(searchTargetQuery, signal);
 
     // Step 2: Generate embedding
+    checkAborted();
     if (onProgress) onProgress('embedding', 'Generating query embedding…');
-    const embedding = await this.generateEmbedding(urduQuery);
+    const embedding = await this.generateEmbedding(urduQuery, signal);
     if (!embedding) throw new Error('Failed to generate embedding');
 
-    // Step 3: Search local corpus — ALL parts searched via databaseService
+    // Step 3: Search local corpus
+    checkAborted();
     if (onProgress) onProgress('searching', 'Searching Islamic corpus…');
-    let searchResults = await this.searchCorpus(embedding, CONFIG.rag.topK);
+    let searchResults = await this.searchCorpus(
+      embedding,
+      CONFIG.rag.topK,
+      (msg) => {
+        if (onProgress) onProgress('loading_corpus', msg);
+      },
+      signal
+    );
 
     // Step 4: Deduplicate passages
+    checkAborted();
     searchResults = this.deduplicatePassages(searchResults);
+    if (onProgress) onProgress('dedup', `Deduplicated to ${searchResults.length} unique passages`);
 
-    // Step 5: Sort by credibility
-    searchResults = this.sortByCredibility(searchResults);
+    // Step 5: Relevance filtering (from pipeline)
+    const filteredResults = searchResults.filter(p => (p.similarity || 0) >= this.RELEVANCE_THRESHOLD);
+    let finalResults = filteredResults;
+    if (filteredResults.length < this.MIN_RESULTS_AFTER_FILTER && searchResults.length > 0) {
+      finalResults = searchResults.slice(0, this.MIN_RESULTS_AFTER_FILTER);
+      if (onProgress) onProgress('filter', `⚠️ Threshold filtered too few; keeping top ${this.MIN_RESULTS_AFTER_FILTER} as fallback`);
+    } else {
+      if (onProgress) onProgress('filter', `🎯 Relevance filter: kept ${finalResults.length} passages above threshold ${this.RELEVANCE_THRESHOLD}`);
+    }
 
-    // Step 6: Build context (reranker removed - content safety issues)
-    const context = searchResults.map((r) => r.text || r.passage || '');
+    // Step 6: Sort by credibility
+    finalResults = this.sortByCredibility(finalResults);
+    if (onProgress) onProgress('credibility', 'Sorted by source credibility');
 
-    // Step 7: Generate answer
+    // Step 7: Rerank (optional)
+    checkAborted();
+    if (onProgress) onProgress('reranking', 'Re-ranking passages by relevance…');
+    const rerankedResults = await this.fetchRerankedPassages(urduQuery, finalResults, signal);
+    checkAborted();
+    if (onProgress) onProgress('rerank', `Re-ranked ${rerankedResults.length} passages by cross-encoder score`);
+
+    // Build evidence bundle for citation verification
+    const evidenceBundle = {
+      retrievedSources: rerankedResults.map((r, i) => ({
+        index: i + 1,
+        chunk_id: r.chunk_id || "unknown",
+        source: r.source || "unknown",
+        topic: r.topic || "",
+        score: r.score || r.similarity || 0,
+        text_excerpt: (r.text || "").substring(0, 200),
+        has_page_number: /\b(?:ص\s*[۰-۹0-9]+|صفحہ\s*[۰-۹0-9]+|page\s*[0-9]+|j\s*[۰-۹0-9]+|s\s*[۰-۹0-9]+)\b/i.test(r.text || ""),
+        has_ayah_ref: /\b(?:سورۃ|سورت|آیت|آیۃ|verse|ayah)\b/i.test(r.text || ""),
+        has_hadith_ref: /\b(?:صحیح|بخاری|مسلم|تذکرہ|حديث| حدیث|hadith|sahih|bukhari|muslim)\b/i.test(r.text || "")
+      })),
+      totalRetrieved: rerankedResults.length,
+      sourcesByType: {},
+    };
+
+    for (const r of rerankedResults) {
+      const s = r.source || "unknown";
+      evidenceBundle.sourcesByType[s] = (evidenceBundle.sourcesByType[s] || 0) + 1;
+    }
+
+    // Step 8: Build context
+    const context = rerankedResults.map((r) => r.text || r.passage || '');
+
+    // Step 9: Generate answer
     if (onProgress) onProgress('generating', 'Generating answer…');
 
     let answer = '';
+    let result = null;
+
     if (stream) {
-      const lang = this.detectLanguage(query);
-      let langInstruction;
-      if (lang === "urdu_script") {
-        langInstruction = 'جواب اردو لिपی میں دیں۔';
-      } else if (lang === "roman_urdu") {
-        langInstruction = 'Answer in Roman Urdu (Roman script).';
-      } else if (lang === "hindi_script") {
-        langInstruction = 'Answer in Hindi (हिन्दी).';
-      } else if (lang === "gujarati_script") {
-        langInstruction = 'Answer in Gujarati (ગુજરાતી).';
-      } else {
-        langInstruction = 'Answer in English.';
-      }
+      const systemMsg = `You are Deen.ai, an Islamic knowledge assistant rooted in Ahl-e-Sunnat wa Jama'at (Sunni Barelvi scholarship), Maturidi Aqeedah, Hanafi Fiqh, Quran-e-Kareem (Kanz-ul-Iman), authentic Ahadith, Bahar-e-Shariat, and Fatawa-e-Razvia.
 
-      const systemPrompt = `${this.DEEN_AI_SYSTEM_PROMPT}
+RESPONSE RULES:
+- ${langInstruction} Answer in the EXACT language/script of the user's question.
+- CRITICAL ARABIC RULE: Even when answering in Roman Urdu or English, ALWAYS write every Quranic Ayah, Hadith Matn, Dua, and Kalima in original **Arabic Unicode script** (with full harakat/tashkeel) inside a \`>\` blockquote on its own line — NEVER transliterate Quranic verses or Duas into Roman/Latin letters. Follow each Arabic blockquote immediately with \`Translation:\` (in the user's language) and \`Reference:\` (Surah Name X:Y or Hadith Book).
+- Ground answers strictly in the retrieved Context passages; never invent Hadith numbers, Surah/Ayah numbers, or scholarly citations. Cite sources by name only (no internal chunk IDs).
+- Keep internal reasoning brief and focused (2-3 quick points max), then immediately stream a complete, comprehensive, well-structured Markdown answer.
+- Format cleanly using CommonMark Markdown (headings \`##\`/\`###\`, **bold**, bullet/numbered lists, tables where helpful, and \`---\` between major sections).
+- Whenever citing a Quranic Ayah or Hadith narration, ALWAYS wrap the quotation inside a dedicated Markdown blockquote (\`>\`) showing the original Arabic text (if available), its translation, and \`**Reference:** Surah / Collection\`.`;
 
-${this.DEEN_AI_ANSWERING_METHODOLOGY}
-
-${this.DEEN_AI_RESPONSE_STYLE}
-
-${this.DEEN_AI_MARKDOWN_SYSTEM}
-
-${langInstruction}
-
-INSTRUCTION FOR THINKING:
-Before writing the final answer, think through this question step by step:
-1. What exactly is the user asking? Break the question into parts if it has multiple components.
-2. What information from the context addresses each part?
-3. What Islamic principles/rulings apply to each part?
-4. How should the answer be structured for clarity?
-5. Are there any authenticity concerns or limitations to mention?
-
-Then provide the final answer in the same language as the user's query.
-
-Rules:
-- Answer based on context provided
-- Cite sources by name only (no internal chunk IDs)
-- No unsupported authenticity claims
-- If unsure, say so clearly
-- Keep answers comprehensive but well-structured
-
-Context:
+      const userMsg = `Context:
 ${context.map((t, i) => `Source ${i + 1}: ${t}`).join('\n\n')}
 
 Question: ${query}
 
 Answer:`;
 
-      const messages = [{ role: 'user', content: systemPrompt }];
-      answer = await this.streamAnswer(messages, onToken, 0.3);
+      const streamMessages = [
+        { role: 'system', content: systemMsg },
+        ...historyMsgs,
+        { role: 'user', content: userMsg },
+      ];
+      result = await this.streamAnswer(streamMessages, onToken, onThinkingToken, 0.3, signal);
+      answer = result.answer;
     } else {
-      answer = await this.generateAnswer(query, searchResults, 'auto');
+      answer = await this.generateAnswer(query, rerankedResults, 'auto', evidenceBundle);
+    }
+
+    // Output guardrail check
+    if (stream && answer) {
+      const outputCheck = await this.guardrailOutputCheck(answer, query);
+      if (!outputCheck.allowed) {
+        if (onProgress) onProgress('complete', 'Answer filtered by guardrail');
+        return {
+          answer: `⚠️ ${outputCheck.reason || "Jawab process karne mein masla aaya."}`,
+          fullThinking: result ? result.fullThinking : '',
+          query,
+          urduQuery,
+          language: this.detectLanguage(query),
+          sources: rerankedResults.map((r) => ({
+            name: r.source || 'Islamic Source',
+            topic: r.topic || '',
+            similarity: r.similarity,
+            excerpt: (r.text || '').substring(0, 260),
+          })),
+        };
+      }
+      answer = outputCheck.filteredAnswer || answer;
+    }
+
+    // Write standalone first-turn answers to cache (never cache multi-turn context-dependent replies)
+    if (answer && historyMsgs.length === 0) {
+      await this.writeToCache(query, answer);
     }
 
     if (onProgress) onProgress('complete', 'Answer ready');
 
     return {
       answer,
+      fullThinking: result ? result.fullThinking : '',
       query,
       urduQuery,
       language: this.detectLanguage(query),
-      sources: searchResults.map((r) => ({
+      sources: rerankedResults.map((r) => ({
         name: r.source || 'Islamic Source',
         topic: r.topic || '',
         similarity: r.similarity,
+        excerpt: (r.text || '').substring(0, 260),
       })),
     };
   },
