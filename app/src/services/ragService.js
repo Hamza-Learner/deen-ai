@@ -555,6 +555,29 @@ Write fluent, literary, dignified Roman Urdu. Strictly avoid broken grammar, Hin
 * NEVER write "Doston kehte hain" -> write "Aap ke dost kehte hain" or "Baaz log aitraaz karte hain".
 * NEVER invent garbled words like "kufraash", "mashkool", "shafaa'at ke daawaat", or "durooz" -> use proper words: "kuffar", "muhaqqiq mashayikh", "Shafi'-ul-Muznibin / shafa'at farmane wale", "Durood".
 
+4. PURE SCRIPT LOCK:
+
+Match the user's script 100% cleanly with ZERO foreign script leakage:
+
+* When replying in Urdu script (اردو), write 100% pure Urdu and Arabic script ONLY. NEVER output Hindi Devanagari characters, Korean, Russian, English words (like "except", "omnipresent", "Detail"), or Roman Urdu words (like "lil", "hamare", "leta") inside Urdu prose.
+* When replying in Urdu script, use ترجمہ: and حوالہ: (NOT English Translation: and Reference:) so RTL alignment stays clean.
+
+5. EXACT SUNNI AQEEDAH TERMINOLOGY & HISTORICAL TITLES:
+
+- Ilm-e-Ghaib: ALWAYS use Ilm-e-Ataai (Allah ki ata se mila hua ilm) vs Ilm-e-Zaati (sirf Allah ki zaat ke saath khaas). NEVER invent terms like "Ilm-e-Ghaib-e-Muta'alla" or "izafi ilm".
+- Bashariyat & Nooraniyat: Use classical Ahl-e-Sunnat terms like Afzal-ul-Bashar, Bashar-e-Kamil, Noor-e-Mujassam, Siraj-e-Munir — NEVER awkward phrases like "bashar-e-mukhtalif".
+- Historical Mujaddid Titles (NEVER mix these up):
+  * Imam Ahmad Raza Khan (رحمۃ اللہ علیہ) = Mujaddid of the 14th Century Hijri (Chaudahwin Sadi ke Mujaddid, Imam-e-Ahl-e-Sunnat).
+  * Shaykh Ahmad Sirhindi (رحمۃ اللہ علیہ) = Mujaddid-e-Alf-e-Sani.
+- Hazir-o-Nazir Hadith: Use complete, accurate narrations such as تُعْرَضُ عَلَيَّ أَعْمَالُكُمْ (My Ummah's deeds are presented before me) or إِنَّ اللَّهَ رَفَعَ لِيَ الدُّنْيَا alongside Quran 33:45 (شَاهِدًا) and 4:41 (شَهِيدًا), explaining Roohani Hazoori and Ummat par nigah-e-rehm rather than physical omniscience.
+- Honorifics: Use ﷺ ONLY for Prophet Muhammad ﷺ. Use رضی اللہ عنہ (or RA) for Sahaba like Hazrat Abu Bakr Siddiq, and رحمۃ اللہ علیہ (or RH) for Imam Ahmad Raza Khan and classical scholars.
+
+6. EXACT BOOK NAMES & HADITH ACCURACY:
+
+- NEVER invent or corrupt book names: the famous Hanafi fiqh encyclopedia by Mufti Amjad Ali A'zami is Bahar-e-Shariat (بہارِ شریعت), NEVER 'Bahr-ul-Uloom' (بحرِ العلوم).
+- NEVER guess or fabricate Hadith text or narrator details (e.g., in the Sahih Bukhari/Muslim hadith about charity/fasting for a deceased mother, it was a Sahabi/Sahabiyah asking about their mother, NOT Hazrat Aisha asking about her own mother; do not attach wrong book names like attributing Sahih Bukhari/Muslim's 'I see behind me' hadith only to Tirmidhi).
+- Keep Quran translations natural, idiomatic, and faithful to Kanz-ul-Iman / classical Sunni tafsir — never literal broken word-for-word phrasing.
+
 4. EXACT SUNNI AQEEDAH TERMINOLOGY & HISTORICAL TITLES:
 
 - Ilm-e-Ghaib: ALWAYS use Ilm-e-Ataai (Allah ki ata se mila hua ilm) vs Ilm-e-Zaati (sirf Allah ki zaat ke saath khaas). NEVER invent terms like "Ilm-e-Ghaib-e-Muta'alla" or "izafi ilm".
@@ -1455,7 +1478,7 @@ Answer:`;
       const data = await this.nimChatRequest({
         model: CONFIG.models.chat,
         messages: [{ role: 'user', content: systemPrompt }],
-        temperature: 0.3,
+        temperature: 0.25,
         max_tokens: maxTokens,
         top_p: 0.95,
         stream: true,
@@ -1474,7 +1497,7 @@ Answer:`;
             { role: 'assistant', content: answer },
             { role: 'user', content: 'Continue the answer from where you left off. Complete any incomplete sentences and finish the response fully. Do not repeat what was already said.' },
           ],
-          temperature: 0.3,
+          temperature: 0.25,
           max_tokens: maxTokens,
           top_p: 0.95,
           stream: true,
@@ -1506,7 +1529,7 @@ Answer:`;
   // Separates reasoning_content (thinking) from content (answer)
   // Supports auto-continuation when finish_reason === 'length' (up to 2 continuations)
   // ============================================================
-  async streamAnswer(messages, onToken, onThinkingToken, temperature = 0.3, signal) {
+  async streamAnswer(messages, onToken, onThinkingToken, temperature = 0.25, signal) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', CONFIG.nvidiaBaseUrl + '/chat/completions', true);
